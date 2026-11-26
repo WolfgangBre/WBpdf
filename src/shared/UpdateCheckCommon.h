@@ -3,6 +3,13 @@
 
 // --- shared by UpdateCheckCommon.cpp and each app's UpdateCheck.cpp ---
 
+// WBpdf: the official updates would replace this modified version
+#if defined(SUMATRA_NG)
+constexpr bool kProgramUpdates = true;
+#else
+constexpr bool kProgramUpdates = false;
+#endif
+
 struct UpdateInfo;
 extern UpdateInfo* gPendingUpdate;
 static const Str kExpectedDlHost = StrL("https://www.sumatrapdfreader.org/");

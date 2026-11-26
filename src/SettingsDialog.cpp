@@ -25,6 +25,8 @@
 #include "Translations.h"
 #include "DarkMode.h"
 #include "SumatraDialogs.h"
+#include "UpdateCheck.h"
+#include "UpdateCheckCommon.h"
 #include "shared/PdfToolsCommon.h"
 
 //   View
@@ -329,12 +331,14 @@ bool SettingsWnd::Create(MainWindow* mainWin) {
     advanced->AddChild(labelAdvanced);
     chkUseTabs = NewDlgCheckbox(hwnd, Tr("Use &tabs"), fontText, sett && gSettings->useTabs);
     addCheck(advanced, chkUseTabs);
-    chkCheckUpdates =
-        NewDlgCheckbox(hwnd, Tr("Automatically check for &updates"), fontText, sett && gSettings->checkForUpdates);
-    if (!HasPermission(Perm::InternetAccess)) {
-        chkCheckUpdates->SetIsEnabled(false);
+    if (kProgramUpdates) {
+        chkCheckUpdates =
+            NewDlgCheckbox(hwnd, Tr("Automatically check for &updates"), fontText, sett && gSettings->checkForUpdates);
+        if (!HasPermission(Perm::InternetAccess)) {
+            chkCheckUpdates->SetIsEnabled(false);
+        }
+        addCheck(advanced, chkCheckUpdates);
     }
-    addCheck(advanced, chkCheckUpdates);
     chkRememberOpened =
         NewDlgCheckbox(hwnd, Tr("Remember &opened files"), fontText, sett && gSettings->rememberOpenedFiles);
     chkRememberOpened->onStateChanged = MkMethod0<SettingsWnd, &SettingsWnd::OnRememberOpenedChanged>(this);

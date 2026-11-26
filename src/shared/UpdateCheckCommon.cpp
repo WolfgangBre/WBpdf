@@ -173,6 +173,9 @@ UpdateInfo* ParseUpdateInfo(Str d) {
 
 // gathers the facts DecideUpdateCheck needs from settings and permissions
 bool ShouldCheckForUpdate(UpdateCheck updateCheckType, bool inProgress) {
+    if (!kProgramUpdates) {
+        return false;
+    }
     UpdateCheckFacts f;
     f.inProgress = inProgress;
     // when forcing, we download pre-release, which shows a greater version

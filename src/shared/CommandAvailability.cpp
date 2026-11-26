@@ -22,6 +22,7 @@
 #include "FileHistory.h"
 #include "Favorites.h"
 #include "UpdateCheck.h"
+#include "UpdateCheckCommon.h"
 #include "CommandAvailability.h"
 
 // clang-format off
@@ -668,7 +669,7 @@ CommandVisibility GetCommandVisibility(int cmdId, const AppCommandCtx& ctx, Comm
     }
 
     // on the whitelist too, so checked before it
-    if ((cmdId == CmdCheckUpdate) && gIsStoreBuild) {
+    if ((cmdId == CmdCheckUpdate) && (gIsStoreBuild || !kProgramUpdates)) {
         return CommandVisibility::Hide;
     }
 

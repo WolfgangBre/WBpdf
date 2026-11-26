@@ -1,5 +1,6 @@
 // Commands that also work without a document ("Check for Updates", "Options")
 // must still be hidden when sumatrapdfrestrict.ini denies their permission.
+// This version doesn't check for updates: that one is never offered.
 //
 // Copies the exe next to a restrict ini, opens a PDF and counts the rows the
 // command palette offers for each command.
@@ -108,9 +109,9 @@ async function runCase(name: string, ini: string, want: [boolean, boolean]): Pro
 }
 
 export async function testit(): Promise<void> {
-  await runCase("allowed", iniWith({}), [true, true]);
+  await runCase("allowed", iniWith({}), [false, true]);
   await runCase("no-internet", iniWith({ InternetAccess: 0 }), [false, true]);
-  await runCase("no-prefs", iniWith({ SavePreferences: 0 }), [true, false]);
+  await runCase("no-prefs", iniWith({ SavePreferences: 0 }), [false, false]);
 }
 
 if (import.meta.main) {
