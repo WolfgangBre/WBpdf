@@ -19,7 +19,9 @@ struct FitzPageImageInfo {
 
 struct FzPageInfo {
     int pageNo = 0; // 1-based, may shift when an earlier chapter is laid out
-    Location loc;   // chapter-aware address; stable across shifts
+    // the PDF page object, once pages were inserted
+    int objNum = 0;
+    Location loc; // chapter-aware address; stable across shifts
     fz_page* page = nullptr;
 
     // each containz fz_link for this page
@@ -244,6 +246,12 @@ class EngineMupdf : public EngineBase {
     bool pageBoxesEdited = false;
     // bumps when the size of a page changes
     int pageBoxGen = 0;
+    // pages were inserted, so undo / redo must rebuild the page table
+    bool pageTreeEdited = false;
+    // replaced when pages were inserted; the UI may still point into them
+    Vec<Vec<FzPageInfo*>*> retiredPages;
+    Vec<TocTree*> retiredTocs;
+    Vec<fz_outline*> retiredOutlines;
     // definitions read from the document, made on first use
     struct GlossaryCache* glossary = nullptr;
     int glossaryGen = 0;

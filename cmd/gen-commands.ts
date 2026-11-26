@@ -426,6 +426,7 @@ const commandsRaw = [
     "CmdAddDefinition", "Add Definition",
     "CmdRemoveDefinition", "Remove Definition",
     "CmdShowDictionary", "Show Dictionary",
+    "CmdInsertBlankPage", "Insert Blank Page After Current Page",
 ];
 
 // removed slots are dropped: nothing outside the generators should see them

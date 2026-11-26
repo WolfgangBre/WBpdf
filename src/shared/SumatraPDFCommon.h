@@ -214,6 +214,7 @@ void SetNotesMarginsInTab(WindowTab* tab, MarginPages, const PageMargins&);
 enum class PageSide : u8;
 PageSide PageSideOnScreen(DisplayModel* dm, int pageNo, PageSide screenSide);
 void RemoveNotesMarginInTab(WindowTab* tab);
+void InsertBlankPageInTab(WindowTab* tab);
 enum class MarginRuling : u8;
 void SetNotesRulingInTab(WindowTab* tab, MarginRuling);
 void AddDefinitionInTab(WindowTab* tab);

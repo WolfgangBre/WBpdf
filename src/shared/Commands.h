@@ -419,8 +419,9 @@ enum {
     CmdAddDefinition = 613,
     CmdRemoveDefinition = 614,
     CmdShowDictionary = 615,
+    CmdInsertBlankPage = 616,
 
-    CmdLast = 615,
+    CmdLast = 616,
     CmdFirstCustom = CmdLast + 100,
 
     // aliases, at the end to not mess ordering

@@ -1216,6 +1216,10 @@ MenuDef menuDefDocumentOperations[] = {
         TrN("Show Dictionary"),
         CmdShowDictionary,
     },
+    {
+        TrN("Insert Blank Page"),
+        CmdInsertBlankPage,
+    },
 #endif
     {
         TrN("Insert Image..."),

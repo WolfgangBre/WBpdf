@@ -144,6 +144,7 @@ struct PageMargins {
 bool EngineMupdfSetPageMargins(EngineBase*, int firstPage, int lastPage, const PageMargins&, bool* revealsOut,
                                int* hiddenAnnotsOut);
 bool EngineMupdfPageMargins(EngineBase*, int pageNo, RectF* baseOut, float roomOut[kPageSideCount]);
+bool EngineMupdfInsertBlankPage(EngineBase*, int afterPage);
 bool EngineMupdfSetPageMargin(EngineBase*, int firstPage, int lastPage, PageSide, float fraction, bool* revealsOut);
 bool EngineMupdfRemovePageMargin(EngineBase*, int firstPage, int lastPage, int* hiddenAnnotsOut);
 PointF EngineMupdfPageOrigin(EngineBase*, int pageNo);

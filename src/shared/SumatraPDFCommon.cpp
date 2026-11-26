@@ -3075,7 +3075,20 @@ static void ApplyPageBoxChange(WindowTab* tab, ScrollState ss, PointF oldOrigin)
         gRenderCache->CancelRenderingBlocking(dm);
         gRenderCache->FreeForDisplayModel(dm);
     }
+    // pages may have been inserted or removed too
+    int oldCount = dm->PageCount();
+    int newCount = dm->GetEngine()->PageCount();
+    if (ss.page > newCount) {
+        ss = ScrollState(newCount, -1, -1);
+    }
+    ss.loc = {};
     dm->ReloadPageBoxes(ss);
+    if (newCount == oldCount) {
+        return;
+    }
+    dm->textSearch->EnsureFullyLaidOut();
+    dm->cb->PagesRenumbered(dm);
+    ReloadTocTree(tab);
 }
 
 void UndoRedoInTab(WindowTab* tab, bool redo) {
@@ -3560,6 +3573,35 @@ void SetNotesRulingInTab(WindowTab* tab, MarginRuling ruling) {
         return;
     }
     FinishPageBoxChange(tab, ss, origin);
+}
+
+// after the current page, the same size. Undo takes it out
+void InsertBlankPageInTab(WindowTab* tab) {
+    DisplayModel* dm = NotesMarginTarget(tab);
+    if (!dm) {
+        return;
+    }
+    MainWindow* win = tab->win;
+    EngineBase* engine = dm->GetEngine();
+    int pageNo = dm->CurrentPageNo();
+    PreparePageBoxChange(tab);
+    ScrollState ss = dm->GetScrollState();
+    PointF origin = EngineMupdfPageOrigin(engine, ss.page);
+    if (!EngineMupdfInsertBlankPage(engine, pageNo)) {
+        ShowWarningNotification(win, Tr("Failed to insert a page"), kNotif5SecsTimeOut);
+        MainWindowRerender(win);
+        return;
+    }
+    FinishPageBoxChange(tab, ss, origin);
+    dm->GoToPage(pageNo + 1, true);
+
+    str::Builder msg;
+    msg.Append(Tr("Blank page inserted."));
+    if (TabHasSignatures(tab)) {
+        msg.Append(StrL("\n"));
+        msg.Append(Tr("This document is signed: viewers will report the change."));
+    }
+    ShowTemporaryNotification(win, ToStrTemp(msg), kNotif5SecsTimeOut);
 }
 
 //--- definitions shown when a mention of their term is hovered

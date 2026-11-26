@@ -425,6 +425,7 @@ const CommandInfo gCommands[] = {
     {CmdAddDefinition, "CmdAddDefinition\0", StrL("Add Definition")},
     {CmdRemoveDefinition, "CmdRemoveDefinition\0", StrL("Remove Definition")},
     {CmdShowDictionary, "CmdShowDictionary\0", StrL("Show Dictionary")},
+    {CmdInsertBlankPage, "CmdInsertBlankPage\0", StrL("Insert Blank Page After Current Page")},
 };
 const int gCommandsCount = dimofi(gCommands);
 

@@ -696,6 +696,7 @@ import { testit as noteEraser } from "./note-eraser.ts";
 import { testit as notesRuling } from "./notes-ruling.ts";
 import { testit as notesMarginDialog } from "./notes-margin-dialog.ts";
 import { testit as glossary } from "./glossary.ts";
+import { testit as blankPage } from "./blank-page.ts";
 
 async function annotationClipboardTests(): Promise<void> {
   beginSharedControlledSession();
@@ -720,6 +721,7 @@ export const tests: NamedTest[] = [
   ["notes-ruling", notesRuling],
   ["notes-margin-dialog", notesMarginDialog],
   ["glossary", glossary],
+  ["blank-page", blankPage],
   ["note-pen", notePen],
   ["note-eraser", noteEraser],
   ["tab-drag-to-window", tabDragToWindow],

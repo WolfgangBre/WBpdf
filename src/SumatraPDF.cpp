@@ -11394,6 +11394,10 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             RemoveNotesMarginInTab(tab);
             break;
 
+        case CmdInsertBlankPage:
+            InsertBlankPageInTab(tab);
+            break;
+
         case CmdAddDefinition:
             AddDefinitionInTab(tab);
             break;
