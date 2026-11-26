@@ -6,6 +6,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ControlClient, ControlCommand } from "./control.ts";
+import { addRightMargin } from "./margin-dialog.ts";
 import { assemblePdf, cmdId, runStandalone, tmpPath } from "./util.ts";
 import { killAndWait, launchControlled, sendCommandSync } from "./win-automation.ts";
 import { captureWindowToPng, moveWindow, postMessage, sleep, waitForTopWindow } from "./winapi.ts";
@@ -233,7 +234,7 @@ export async function testit(): Promise<void> {
       await wantMentions(client, "reopened");
 
       // a notes margin moves the page's coordinates, not its text
-      await run(client, frame, "CmdAddNotesMargin");
+      await addRightMargin(client, frame, "CmdAddNotesMargin");
       await want(client, "with a margin", 2, 115, 95, 1);
       await run(client, frame, "CmdUndo");
 

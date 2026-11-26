@@ -322,6 +322,7 @@ function sumatrapdf_files()
     "SignatureUICommon.*",
     "LayersUI.*",
     "GlossaryWindow.*",
+    "MarginDialog.*",
     "PageInfoBar.*",
     "MergePdf.*",
     "AnnotPlacement.*",

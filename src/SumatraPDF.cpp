@@ -100,6 +100,7 @@
 #include "Cli.h"
 #include "KeyboardHelp.h"
 #include "GlossaryWindow.h"
+#include "MarginDialog.h"
 #include "SelectionToolbar.h"
 #include "AnnotEditToolbar.h"
 #include "AnnotFilterToolbar.h"
@@ -11379,7 +11380,13 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
         case CmdAddNotesMargin:
         case CmdAddNotesMarginPage: {
             MarginPages pages = cmdId == CmdAddNotesMargin ? MarginPages::All : MarginPages::Current;
-            AddNotesMarginInTab(tab, pages, GetCommandIntArg(cmd, kCmdArgN, 0));
+            // a command bound with a width adds that margin without asking
+            int percent = GetCommandIntArg(cmd, kCmdArgN, 0);
+            if (percent > 0) {
+                AddNotesMarginInTab(tab, pages, percent);
+            } else {
+                ShowMarginDialog(tab, pages);
+            }
             break;
         }
 

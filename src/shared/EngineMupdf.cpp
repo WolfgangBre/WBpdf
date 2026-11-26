@@ -12381,7 +12381,7 @@ static void SyncPagesAfterUndoRedo(EngineMupdf* e, Vec<Annotation*>& removedOut)
 
 //--- page margins for taking notes
 //
-// A margin enlarges the visible box of a page on one side. What the page had
+// A margin enlarges the visible box of a page on its sides. What the page had
 // before is kept in the page itself, so the margin can be removed after a save:
 //
 //   /SumatraOrigBoxes <<
@@ -12468,13 +12468,20 @@ enum class LineStart {
     High
 };
 
-// appends to s the lines of one strip, in page coordinates mapped by toPdf
-static void AppendLines(str::Builder& s, fz_rect strip, fz_matrix toPdf, LineDir dir, LineStart start, float step) {
+// Appends to s the lines of one strip, in page coordinates mapped by toPdf.
+// from is where the spacing is measured: strips that share it line up
+static void AppendLines(str::Builder& s, fz_rect strip, fz_matrix toPdf, LineDir dir, LineStart start, float from,
+                        float step) {
     bool across = dir == LineDir::Across;
     float lo = across ? strip.y0 : strip.x0;
     float hi = across ? strip.y1 : strip.x1;
-    for (float d = step; d < hi - lo; d += step) {
-        float at = start == LineStart::Low ? lo + d : hi - d;
+    float way = start == LineStart::Low ? 1.f : -1.f;
+    float reach = fabsf((start == LineStart::Low ? hi : lo) - from);
+    for (float d = step; d < reach; d += step) {
+        float at = from + (way * d);
+        if (at <= lo || at >= hi) {
+            continue;
+        }
         fz_point a = across ? fz_make_point(strip.x0, at) : fz_make_point(at, strip.y0);
         fz_point b = across ? fz_make_point(strip.x1, at) : fz_make_point(at, strip.y1);
         a = fz_transform_point(a, toPdf);
@@ -12483,19 +12490,25 @@ static void AppendLines(str::Builder& s, fz_rect strip, fz_matrix toPdf, LineDir
     }
 }
 
-// turn is the view rotation: ruled lines run across the screen
-static void AppendPaper(str::Builder& s, fz_rect strip, fz_matrix toPdf, MarginRuling style, int turn) {
+// turn is the view rotation: ruled lines run across the screen. box is the page
+// with its margins: lines across are spaced from its edge
+static void AppendPaper(str::Builder& s, fz_rect strip, fz_rect box, fz_matrix toPdf, MarginRuling style, int turn) {
     if (fz_is_empty_rect(strip)) {
         return;
     }
     if (style == MarginRuling::Grid) {
-        AppendLines(s, strip, toPdf, LineDir::Across, LineStart::Low, kGridSpacing);
-        AppendLines(s, strip, toPdf, LineDir::Down, LineStart::Low, kGridSpacing);
+        AppendLines(s, strip, toPdf, LineDir::Across, LineStart::Low, box.y0, kGridSpacing);
+        AppendLines(s, strip, toPdf, LineDir::Down, LineStart::Low, strip.x0, kGridSpacing);
         return;
     }
     LineDir dir = turn == 90 || turn == 270 ? LineDir::Down : LineDir::Across;
     LineStart start = turn == 180 || turn == 270 ? LineStart::High : LineStart::Low;
-    AppendLines(s, strip, toPdf, dir, start, kRuledLineSpacing);
+    bool low = start == LineStart::Low;
+    float from = low ? strip.x0 : strip.x1;
+    if (dir == LineDir::Across) {
+        from = low ? box.y0 : box.y1;
+    }
+    AppendLines(s, strip, toPdf, dir, start, from, kRuledLineSpacing);
 }
 
 // Must be called inside fz_try
@@ -12551,7 +12564,7 @@ static void AddRuling(fz_context* ctx, pdf_document* doc, pdf_obj* page, pdf_obj
         fz_make_rect(base.x0, base.y1, base.x1, box.y1),
     };
     for (fz_rect strip : strips) {
-        AppendPaper(close, strip, toPdf, style, turn);
+        AppendPaper(close, strip, box, toPdf, style, turn);
     }
     close.Append(StrL("S Q\n"));
 
@@ -12647,41 +12660,63 @@ static void RedrawRuling(fz_context* ctx, pdf_document* doc, pdf_obj* page, pdf_
     AddRuling(ctx, doc, page, orig, style, turn);
 }
 
-// False if the page already has that margin. Sets *reveals if the margin shows
-// what the page had cropped away. Must be called inside fz_try
-static bool SetPageMargin(fz_context* ctx, pdf_document* doc, pdf_obj* page, PageSide side, float fraction,
-                          bool* reveals) {
+// A page's visible box (in PDF space and as shown) and the one it had before any
+// margin. Margins are computed on the shown ones: their sides are those on screen
+struct PageBoxes {
+    pdf_obj* orig = nullptr;
     fz_rect view{};
     fz_matrix ctm{};
-    pdf_page_obj_transform(ctx, page, &view, &ctm);
-    pdf_obj* orig = pdf_dict_gets(ctx, page, kOrigBoxesKey);
-    fz_rect origView = orig ? pdf_to_rect(ctx, pdf_dict_gets(ctx, orig, kOrigViewKey)) : view;
+    fz_rect box{};
+    fz_rect base{};
+};
 
-    // sides are those of the page as shown, so compute there
-    fz_rect box = fz_transform_rect(view, ctm);
-    fz_rect base = fz_transform_rect(origView, ctm);
-    fz_rect want = BoxWithMargin(box, base, side, fraction);
-    if (SamePageBox(box, want)) {
+// Must be called inside fz_try
+static PageBoxes GetPageBoxes(fz_context* ctx, pdf_obj* page) {
+    PageBoxes b;
+    pdf_page_obj_transform(ctx, page, &b.view, &b.ctm);
+    b.orig = pdf_dict_gets(ctx, page, kOrigBoxesKey);
+    fz_rect origView = b.orig ? pdf_to_rect(ctx, pdf_dict_gets(ctx, b.orig, kOrigViewKey)) : b.view;
+    b.box = fz_transform_rect(b.view, b.ctm);
+    b.base = fz_transform_rect(origView, b.ctm);
+    return b;
+}
+
+// Makes want (as shown) the visible box. False if it already is. Sets *reveals if
+// a margin shows what the page had cropped away. Must be called inside fz_try
+static bool ShowPageBox(fz_context* ctx, pdf_document* doc, pdf_obj* page, PageBoxes b, fz_rect want, bool* reveals) {
+    if (SamePageBox(b.box, want)) {
         return false;
     }
 
-    if (!orig) {
-        orig = SaveOrigBoxes(ctx, doc, page, view);
+    if (!b.orig) {
+        b.orig = SaveOrigBoxes(ctx, doc, page, b.view);
     }
-    fz_rect paper = pdf_to_rect(ctx, pdf_dict_gets(ctx, orig, kOrigPaperKey));
-    fz_rect shownPaper = fz_transform_rect(paper, ctm);
-    // the paper reaches past the visible box on that side
-    fz_rect uncropped = BoxWithMargin(base, shownPaper, side, 0);
-    if (!SamePageBox(fz_union_rect(base, uncropped), base)) {
-        *reveals = true;
+    fz_rect paper = pdf_to_rect(ctx, pdf_dict_gets(ctx, b.orig, kOrigPaperKey));
+    fz_rect shownPaper = fz_transform_rect(paper, b.ctm);
+    for (int i = 0; i < kPageSideCount; i++) {
+        auto side = (PageSide)i;
+        bool grows = !SamePageBox(BoxWithMargin(b.base, want, side, 0), b.base);
+        // the paper reaches past the visible box on that side
+        fz_rect uncropped = BoxWithMargin(b.base, shownPaper, side, 0);
+        if (grows && !SamePageBox(fz_union_rect(b.base, uncropped), b.base)) {
+            *reveals = true;
+        }
     }
 
     // the visible box is the CropBox clipped to the MediaBox: enlarge both
-    fz_rect crop = fz_transform_rect(want, fz_invert_matrix(ctm));
+    fz_rect crop = fz_transform_rect(want, fz_invert_matrix(b.ctm));
     pdf_dict_put_rect(ctx, page, PDF_NAME(MediaBox), fz_union_rect(paper, crop));
     pdf_dict_put_rect(ctx, page, PDF_NAME(CropBox), crop);
-    RedrawRuling(ctx, doc, page, orig);
+    RedrawRuling(ctx, doc, page, b.orig);
     return true;
+}
+
+// False if the page already has that margin. Must be called inside fz_try
+static bool SetPageMargin(fz_context* ctx, pdf_document* doc, pdf_obj* page, PageSide side, float fraction,
+                          bool* reveals) {
+    PageBoxes b = GetPageBoxes(ctx, page);
+    fz_rect want = BoxWithMargin(b.box, b.base, side, fraction);
+    return ShowPageBox(ctx, doc, page, b, want, reveals);
 }
 
 // annotations that don't overlap view. Must be called inside fz_try
@@ -12725,6 +12760,37 @@ static bool RemovePageMargin(fz_context* ctx, pdf_document* doc, pdf_obj* page, 
     RestorePageBox(ctx, page, orig, PDF_NAME(MediaBox));
     RestorePageBox(ctx, page, orig, PDF_NAME(CropBox));
     pdf_dict_dels(ctx, page, kOrigBoxesKey);
+    return true;
+}
+
+// the box base grows into with the margins m
+static fz_rect BoxWithMargins(fz_rect base, const PageMargins& m) {
+    float room[kPageSideCount];
+    for (int i = 0; i < kPageSideCount; i++) {
+        bool isDx = (PageSide)i == PageSide::Left || (PageSide)i == PageSide::Right;
+        float size = isDx ? base.x1 - base.x0 : base.y1 - base.y0;
+        room[i] = std::max((size * m.fraction[i]) + m.points[i], 0.f);
+    }
+    return fz_make_rect(base.x0 - room[(int)PageSide::Left], base.y0 - room[(int)PageSide::Top],
+                        base.x1 + room[(int)PageSide::Right], base.y1 + room[(int)PageSide::Bottom]);
+}
+
+// Gives a page exactly the margins m; none at all removes them. Must be called
+// inside fz_try
+static bool SetPageMargins(fz_context* ctx, pdf_document* doc, pdf_obj* page, const PageMargins& m, bool* reveals,
+                           int* hiddenAnnots) {
+    PageBoxes b = GetPageBoxes(ctx, page);
+    fz_rect want = BoxWithMargins(b.base, m);
+    if (SamePageBox(want, b.base)) {
+        return RemovePageMargin(ctx, doc, page, hiddenAnnots);
+    }
+    // a margin that shrinks can leave notes outside the page
+    fz_rect crop = fz_transform_rect(want, fz_invert_matrix(b.ctm));
+    int hidden = CountAnnotsOutside(ctx, page, crop) - CountAnnotsOutside(ctx, page, b.view);
+    if (!ShowPageBox(ctx, doc, page, b, want, reveals)) {
+        return false;
+    }
+    *hiddenAnnots += std::max(hidden, 0);
     return true;
 }
 
@@ -12786,6 +12852,47 @@ bool EngineMupdfSetPageMargin(EngineBase* engine, int firstPage, int lastPage, P
                          [&](fz_context* ctx, pdf_document* doc, pdf_obj* page) {
                              return SetPageMargin(ctx, doc, page, side, fraction, revealsOut);
                          });
+}
+
+// Sets all margins of the pages as one undo step. False if no page changed
+bool EngineMupdfSetPageMargins(EngineBase* engine, int firstPage, int lastPage, const PageMargins& margins,
+                               bool* revealsOut, int* hiddenAnnotsOut) {
+    *revealsOut = false;
+    *hiddenAnnotsOut = 0;
+    return EditPageBoxes(engine, "Change notes margin", firstPage, lastPage,
+                         [&](fz_context* ctx, pdf_document* doc, pdf_obj* page) {
+                             return SetPageMargins(ctx, doc, page, margins, revealsOut, hiddenAnnotsOut);
+                         });
+}
+
+// baseOut is the page without its margins, in page coordinates; roomOut how far,
+// in points, each side reaches past it
+bool EngineMupdfPageMargins(EngineBase* engine, int pageNo, RectF* baseOut, float roomOut[kPageSideCount]) {
+    EngineMupdf* e = AsEngineMupdf(engine);
+    if (!e || !e->pdfdoc || pageNo < 1 || pageNo > e->pageCount) {
+        return false;
+    }
+    auto* ctx = e->Ctx();
+    ScopedRecursiveMutex docScope(&e->docLock);
+    PageBoxes b;
+    bool ok = false;
+    fz_var(ok);
+    fz_try(ctx) {
+        b = GetPageBoxes(ctx, pdf_lookup_page_obj(ctx, e->pdfdoc, pageNo - 1));
+        ok = true;
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+    }
+    if (!ok) {
+        return false;
+    }
+    *baseOut = RectF(b.base.x0, b.base.y0, b.base.x1 - b.base.x0, b.base.y1 - b.base.y0);
+    roomOut[(int)PageSide::Left] = std::max(b.base.x0 - b.box.x0, 0.f);
+    roomOut[(int)PageSide::Top] = std::max(b.base.y0 - b.box.y0, 0.f);
+    roomOut[(int)PageSide::Right] = std::max(b.box.x1 - b.base.x1, 0.f);
+    roomOut[(int)PageSide::Bottom] = std::max(b.box.y1 - b.base.y1, 0.f);
+    return true;
 }
 
 // Restores the boxes the pages had before their margins. hiddenAnnotsOut counts

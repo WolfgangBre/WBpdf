@@ -5,6 +5,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ControlClient, ControlCommand } from "./control.ts";
+import { addRightMargin } from "./margin-dialog.ts";
 import { cmdId, makeOnePagePdf, pollUntil, runStandalone, tmpPath } from "./util.ts";
 import {
   clientToScreen,
@@ -127,8 +128,7 @@ export async function testit(): Promise<void> {
     const { proc, client, frame, canvas, center, canvasDy } = await open(dir, pdf);
     try {
       // the margin goes on first: it ends any tool
-      sendCommandSync(frame, cmdId("CmdAddNotesMargin"));
-      await client.waitForRenderIdle();
+      await addRightMargin(client, frame, "CmdAddNotesMargin");
 
       sendCommandSync(frame, cmdId("CmdNotePen"));
       wantPen(await state(client), "start", 0);

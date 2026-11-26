@@ -141,6 +141,9 @@
     <ClInclude Include="..\src\MainWindow.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\MarginDialog.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\MeasurementToolbar.h">
       <Filter>src</Filter>
     </ClInclude>
@@ -912,6 +915,9 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\MainWindow.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\MarginDialog.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\MeasurementToolbar.cpp">

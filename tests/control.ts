@@ -211,6 +211,8 @@ export enum ControlCommand {
   TestAIChatSessions = 179,
   // [action, pageNo, x, y, dx, dy]: definitions shown on hover
   TestGlossary = 180,
+  // [action]: the notes margin dialog
+  TestMarginDialog = 181,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];

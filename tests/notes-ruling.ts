@@ -5,6 +5,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ControlClient, ControlCommand } from "./control.ts";
+import { addRightMargin } from "./margin-dialog.ts";
 import { assemblePdf, cmdId, runStandalone, tmpPath } from "./util.ts";
 import { killAndWait, launchControlled, sendCommandSync } from "./win-automation.ts";
 import { sleep } from "./winapi.ts";
@@ -108,7 +109,7 @@ export async function testit(): Promise<void> {
         fail("paper without a margin must not change the document");
       }
 
-      await run(client, frame, "CmdAddNotesMargin");
+      await addRightMargin(client, frame, "CmdAddNotesMargin");
       const blank = await contentBox(client, 2);
 
       await run(client, frame, "CmdNotesMarginLines");
@@ -156,7 +157,7 @@ export async function testit(): Promise<void> {
       wantBox(await contentBox(client, 2), { x: 600 + kLineSpacing, y: 0, dx: dx - kLineSpacing, dy: 800 }, "rotated");
 
       // a second margin, on the top of page 1, gets the paper too
-      await run(client, frame, "CmdAddNotesMarginPage");
+      await addRightMargin(client, frame, "CmdAddNotesMarginPage");
       const both = await contentBox(client, 1);
       if (both.x > kLineSpacing + kTolerance || both.y > kTolerance) {
         fail(`second margin: no lines on it, content is at ${show(both)}`);

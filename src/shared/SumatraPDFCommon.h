@@ -209,6 +209,10 @@ enum class MarginPages {
     Current
 };
 void AddNotesMarginInTab(WindowTab* tab, MarginPages, int percent);
+struct PageMargins;
+void SetNotesMarginsInTab(WindowTab* tab, MarginPages, const PageMargins&);
+enum class PageSide : u8;
+PageSide PageSideOnScreen(DisplayModel* dm, int pageNo, PageSide screenSide);
 void RemoveNotesMarginInTab(WindowTab* tab);
 enum class MarginRuling : u8;
 void SetNotesRulingInTab(WindowTab* tab, MarginRuling);

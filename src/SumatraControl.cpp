@@ -86,6 +86,7 @@
 #include "SumatraControl.h"
 #include "SumatraControlCommon.h"
 #include "StripGroups.h"
+#include "MarginDialog.h"
 
 extern bool gIsStartup;
 TempStr FindHistoryResultTemp(int* exitCodeOut);
@@ -762,6 +763,8 @@ enum class ControlCmd : u16 {
     TestAIChatSessions = 179,
     // [action, pageNo, x, y, dx, dy]: see GlossaryResultTemp()
     TestGlossary = 180,
+    // [action]: see MarginDialogTestTemp()
+    TestMarginDialog = 181,
 };
 
 static_assert((u16)ControlCmd::Quit == (u16)ControlFrameCmd::Quit);
@@ -916,6 +919,11 @@ static void ExecuteControlRequest(ControlRequest* req) {
             int exitCode = 0;
             Str res = GlossaryResultTemp(action, v[0], area, &exitCode);
             AppendTestResult(req, exitCode, res);
+            break;
+        }
+
+        case ControlCmd::TestMarginDialog: {
+            AppendTestResult(req, 0, MarginDialogTestTemp(StringArg(req, 0)));
             break;
         }
 

@@ -694,6 +694,7 @@ import { testit as notesMargin } from "./notes-margin.ts";
 import { testit as notePen } from "./note-pen.ts";
 import { testit as noteEraser } from "./note-eraser.ts";
 import { testit as notesRuling } from "./notes-ruling.ts";
+import { testit as notesMarginDialog } from "./notes-margin-dialog.ts";
 import { testit as glossary } from "./glossary.ts";
 
 async function annotationClipboardTests(): Promise<void> {
@@ -717,6 +718,7 @@ export const tests: NamedTest[] = [
   ["pen-input", penInput],
   ["notes-margin", notesMargin],
   ["notes-ruling", notesRuling],
+  ["notes-margin-dialog", notesMarginDialog],
   ["glossary", glossary],
   ["note-pen", notePen],
   ["note-eraser", noteEraser],

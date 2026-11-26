@@ -5,6 +5,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ControlClient, ControlCommand } from "./control.ts";
+import { addRightMargin } from "./margin-dialog.ts";
 import { assemblePdf, cmdId, runStandalone, tmpPath } from "./util.ts";
 import { killAndWait, launchControlled, sendCommandSync } from "./win-automation.ts";
 import { sleep } from "./winapi.ts";
@@ -154,7 +155,7 @@ export async function testit(): Promise<void> {
       await wantUndoButton(client, "as opened", false);
       const sq = (await state(client)).square;
 
-      await run(client, frame, "CmdAddNotesMargin");
+      await addRightMargin(client, frame, "CmdAddNotesMargin");
       await wantSizes(client, "margin added", () => true);
       await wantUndoButton(client, "margin added", true);
       let s = await state(client);
@@ -163,7 +164,7 @@ export async function testit(): Promise<void> {
         fail("adding a margin must be undoable and leave unsaved changes");
       }
 
-      await run(client, frame, "CmdAddNotesMargin");
+      await addRightMargin(client, frame, "CmdAddNotesMargin");
       await wantSizes(client, "margin added twice", () => true);
 
       await run(client, frame, "CmdUndo");
@@ -202,7 +203,7 @@ export async function testit(): Promise<void> {
       await run(client, frame, "CmdSaveAnnotations");
       await wantSizes(client, "saved without margin", () => false);
 
-      await run(client, frame, "CmdAddNotesMarginPage");
+      await addRightMargin(client, frame, "CmdAddNotesMarginPage");
       await wantSizes(client, "current page only", (pageNo) => pageNo === 1);
       await run(client, frame, "CmdUndo");
 
@@ -210,7 +211,7 @@ export async function testit(): Promise<void> {
       // content moves down in page coordinates
       const sq = (await state(client)).square;
       await run(client, frame, "CmdRotateRight");
-      await run(client, frame, "CmdAddNotesMarginPage");
+      await addRightMargin(client, frame, "CmdAddNotesMarginPage");
       const media = mediaOf(await pageBoxes(client, 1));
       if (Math.abs(media.dx - 600) > 0.1 || Math.abs(media.dy - 800 * kGrow) > 0.1) {
         fail(`rotated view: page 1 is ${media.dx}x${media.dy}, want 600x${800 * kGrow}`);

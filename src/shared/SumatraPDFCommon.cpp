@@ -3375,27 +3375,18 @@ void ApplyRedactionsInTab(WindowTab* tab) {
 // width of a margin, in percent of the page's
 constexpr int kNotesMarginDefaultPercent = 50;
 constexpr int kNotesMarginMinPercent = 10;
-constexpr int kNotesMarginMaxPercent = 200;
+constexpr int kNotesMarginMaxPercent = 50;
 
-// the side of the page that shows on the right of the screen
-static PageSide ScreenRightSide(DisplayModel* dm, int pageNo) {
-    PageSide side = PageSide::Right;
-    PageSide opposite = PageSide::Left;
-    switch (dm->PageRotation(pageNo)) {
-        case 90:
-            side = PageSide::Top;
-            opposite = PageSide::Bottom;
-            break;
-        case 180:
-            side = PageSide::Left;
-            opposite = PageSide::Right;
-            break;
-        case 270:
-            side = PageSide::Bottom;
-            opposite = PageSide::Top;
-            break;
+// the side of the page that shows on that side of the screen
+PageSide PageSideOnScreen(DisplayModel* dm, int pageNo, PageSide screenSide) {
+    int side = (int)screenSide;
+    bool isDx = screenSide == PageSide::Left || screenSide == PageSide::Right;
+    if (isDx && dm->GetMirror()) {
+        side = (side + 2) % kPageSideCount;
     }
-    return dm->GetMirror() ? opposite : side;
+    // sides are numbered clockwise: undo the view's quarter turns
+    int turns = dm->PageRotation(pageNo) / 90;
+    return (PageSide)((side - turns + kPageSideCount) % kPageSideCount);
 }
 
 // the tab's document, if its pages can be edited
@@ -3431,25 +3422,19 @@ static void FinishPageBoxChange(WindowTab* tab, ScrollState ss, PointF oldOrigin
     MainWindowRerender(tab->win, true);
 }
 
-// percent 0 means the default width. The margin goes on the right of the screen
-void AddNotesMarginInTab(WindowTab* tab, MarginPages pages, int percent) {
-    DisplayModel* dm = NotesMarginTarget(tab);
-    if (!dm) {
-        return;
-    }
+// Runs change on the pages, with whatever holds their coordinates out of the
+// way. False if it changed none. Margin trimming is turned off: it would cut them
+template <typename Fn>
+static bool ChangeMargins(WindowTab* tab, MarginPages pages, bool* wasTrimmed, const Fn& change) {
+    DisplayModel* dm = tab->AsFixed();
     MainWindow* win = tab->win;
     EngineBase* engine = dm->GetEngine();
-    if (percent <= 0) {
-        percent = kNotesMarginDefaultPercent;
-    }
-    percent = ClampI(percent, kNotesMarginMinPercent, kNotesMarginMaxPercent);
     int current = dm->CurrentPageNo();
     int first = pages == MarginPages::Current ? current : 1;
     int last = pages == MarginPages::Current ? current : dm->PageCount();
 
-    // trimming would cut the blank margin off again
-    bool wasTrimmed = dm->GetTrimEmptyMargins() || !dm->GetUserCrop().IsEmpty();
-    if (wasTrimmed) {
+    *wasTrimmed = dm->GetTrimEmptyMargins() || !dm->GetUserCrop().IsEmpty();
+    if (*wasTrimmed) {
         dm->SetTrimEmptyMargins(false);
         ShowWholePages(win);
     }
@@ -3457,17 +3442,17 @@ void AddNotesMarginInTab(WindowTab* tab, MarginPages pages, int percent) {
     PreparePageBoxChange(tab);
     ScrollState ss = dm->GetScrollState();
     PointF origin = EngineMupdfPageOrigin(engine, ss.page);
-    PageSide side = ScreenRightSide(dm, current);
-    bool reveals = false;
-    if (!EngineMupdfSetPageMargin(engine, first, last, side, (float)percent / 100.f, &reveals)) {
-        ShowTemporaryNotification(win, Tr("The notes margin is already there"), kNotif5SecsTimeOut);
+    if (!change(engine, first, last)) {
         MainWindowRerender(win);
-        return;
+        return false;
     }
     FinishPageBoxChange(tab, ss, origin);
+    return true;
+}
 
+static void ShowMarginNotification(WindowTab* tab, Str what, bool wasTrimmed, bool reveals, int hidden) {
     str::Builder msg;
-    msg.Append(Tr("Notes margin added."));
+    msg.Append(what);
     if (wasTrimmed) {
         msg.Append(StrL("\n"));
         msg.Append(Tr("Margin trimming was turned off."));
@@ -3476,11 +3461,56 @@ void AddNotesMarginInTab(WindowTab* tab, MarginPages pages, int percent) {
         msg.Append(StrL("\n"));
         msg.Append(Tr("The margin shows content that was cropped away."));
     }
+    if (hidden > 0) {
+        msg.Append(StrL("\n"));
+        msg.Append(fmt(Tr("%d annotations are now off the page; Undo brings them back.").s, hidden));
+    }
     if (TabHasSignatures(tab)) {
         msg.Append(StrL("\n"));
         msg.Append(Tr("This document is signed: viewers will report the change."));
     }
-    ShowTemporaryNotification(win, ToStrTemp(msg), kNotif5SecsTimeOut);
+    ShowTemporaryNotification(tab->win, ToStrTemp(msg), kNotif5SecsTimeOut);
+}
+
+// percent 0 means the default width. The margin goes on the right of the screen
+void AddNotesMarginInTab(WindowTab* tab, MarginPages pages, int percent) {
+    DisplayModel* dm = NotesMarginTarget(tab);
+    if (!dm) {
+        return;
+    }
+    if (percent <= 0) {
+        percent = kNotesMarginDefaultPercent;
+    }
+    percent = ClampI(percent, kNotesMarginMinPercent, kNotesMarginMaxPercent);
+    PageSide side = PageSideOnScreen(dm, dm->CurrentPageNo(), PageSide::Right);
+    bool wasTrimmed = false;
+    bool reveals = false;
+    bool changed = ChangeMargins(tab, pages, &wasTrimmed, [&](EngineBase* engine, int first, int last) {
+        return EngineMupdfSetPageMargin(engine, first, last, side, (float)percent / 100.f, &reveals);
+    });
+    if (!changed) {
+        ShowTemporaryNotification(tab->win, Tr("The notes margin is already there"), kNotif5SecsTimeOut);
+        return;
+    }
+    ShowMarginNotification(tab, Tr("Notes margin added."), wasTrimmed, reveals, 0);
+}
+
+// exactly these margins, as chosen in the margin dialog
+void SetNotesMarginsInTab(WindowTab* tab, MarginPages pages, const PageMargins& margins) {
+    if (!NotesMarginTarget(tab)) {
+        return;
+    }
+    bool wasTrimmed = false;
+    bool reveals = false;
+    int hidden = 0;
+    bool changed = ChangeMargins(tab, pages, &wasTrimmed, [&](EngineBase* engine, int first, int last) {
+        return EngineMupdfSetPageMargins(engine, first, last, margins, &reveals, &hidden);
+    });
+    if (!changed) {
+        ShowTemporaryNotification(tab->win, Tr("The notes margin didn't change"), kNotif5SecsTimeOut);
+        return;
+    }
+    ShowMarginNotification(tab, Tr("Notes margin changed."), wasTrimmed, reveals, hidden);
 }
 
 // from every page
