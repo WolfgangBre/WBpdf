@@ -1187,6 +1187,7 @@ EXPORTS
 	pdf_new_rect
 	pdf_to_rect
 	pdf_sync_open_pages
+	pdf_count_q_balance
 
 
 

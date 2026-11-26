@@ -137,6 +137,13 @@ enum class PageSide : u8 {
 bool EngineMupdfSetPageMargin(EngineBase*, int firstPage, int lastPage, PageSide, float fraction, bool* revealsOut);
 bool EngineMupdfRemovePageMargin(EngineBase*, int firstPage, int lastPage, int* hiddenAnnotsOut);
 PointF EngineMupdfPageOrigin(EngineBase*, int pageNo);
+// what is drawn on a notes margin, like the paper of a notebook. Saved in the PDF
+enum class MarginRuling : u8 {
+    Blank,
+    Lines,
+    Grid
+};
+bool EngineMupdfSetMarginRuling(EngineBase*, int firstPage, int lastPage, MarginRuling, int turn, int* marginPagesOut);
 int EngineMupdfPageBoxGen(EngineBase*);
 void EngineMupdfBeginOperation(EngineBase*, const char* name);
 void EngineMupdfEndOperation(EngineBase*);

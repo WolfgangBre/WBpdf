@@ -11386,6 +11386,18 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             RemoveNotesMarginInTab(tab);
             break;
 
+        case CmdNotesMarginBlank:
+            SetNotesRulingInTab(tab, MarginRuling::Blank);
+            break;
+
+        case CmdNotesMarginLines:
+            SetNotesRulingInTab(tab, MarginRuling::Lines);
+            break;
+
+        case CmdNotesMarginGrid:
+            SetNotesRulingInTab(tab, MarginRuling::Grid);
+            break;
+
         case CmdShowSignatures:
             if (win) {
                 ShowSidebarView(win, SidebarView::Signatures);

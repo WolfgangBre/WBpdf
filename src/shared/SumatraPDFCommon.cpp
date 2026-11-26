@@ -3508,6 +3508,30 @@ void RemoveNotesMarginInTab(WindowTab* tab) {
     ShowTemporaryNotification(win, msg, kNotif5SecsTimeOut);
 }
 
+// on every page with a margin. Lines run across the screen as the current page
+// is turned
+void SetNotesRulingInTab(WindowTab* tab, MarginRuling ruling) {
+    DisplayModel* dm = NotesMarginTarget(tab);
+    if (!dm) {
+        return;
+    }
+    MainWindow* win = tab->win;
+    EngineBase* engine = dm->GetEngine();
+    PreparePageBoxChange(tab);
+    ScrollState ss = dm->GetScrollState();
+    PointF origin = EngineMupdfPageOrigin(engine, ss.page);
+    int turn = dm->PageRotation(dm->CurrentPageNo());
+    int marginPages = 0;
+    if (!EngineMupdfSetMarginRuling(engine, 1, dm->PageCount(), ruling, turn, &marginPages)) {
+        if (marginPages == 0) {
+            ShowTemporaryNotification(win, Tr("Add a notes margin first"), kNotif5SecsTimeOut);
+        }
+        MainWindowRerender(win);
+        return;
+    }
+    FinishPageBoxChange(tab, ss, origin);
+}
+
 // the values of the Scrollbars setting, in ScrollbarMode order
 SeqStrings gScrollbarModeNames = "windows\0smart\0overlay\0hidden\0";
 

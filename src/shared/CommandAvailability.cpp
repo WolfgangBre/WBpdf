@@ -353,6 +353,9 @@ static const i32 removeIfAnnotsNotSupported[] = {
     CmdRemoveNotesMargin,
     CmdNotePen,
     CmdInkEraser,
+    CmdNotesMarginBlank,
+    CmdNotesMarginLines,
+    CmdNotesMarginGrid,
     0,
 };
 
@@ -786,8 +789,9 @@ CommandVisibility GetCommandVisibility(int cmdId, const AppCommandCtx& ctx, Comm
     if (cmdId == CmdConvertPdfToImages && !ctx.isFixedPage) {
         return CommandVisibility::Hide;
     }
-    bool isNotesMarginCmd =
-        cmdId == CmdAddNotesMargin || cmdId == CmdAddNotesMarginPage || cmdId == CmdRemoveNotesMargin;
+    bool isNotesMarginCmd = cmdId == CmdAddNotesMargin || cmdId == CmdAddNotesMarginPage ||
+                            cmdId == CmdRemoveNotesMargin || cmdId == CmdNotesMarginBlank ||
+                            cmdId == CmdNotesMarginLines || cmdId == CmdNotesMarginGrid;
 #if defined(SUMATRA_NG)
     // ng: notes margins, the notes pen and the eraser are not ported
     if (isNotesMarginCmd || cmdId == CmdNotePen || cmdId == CmdInkEraser) {

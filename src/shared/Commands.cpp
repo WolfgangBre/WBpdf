@@ -419,6 +419,9 @@ const CommandInfo gCommands[] = {
     {CmdRemoveNotesMargin, "CmdRemoveNotesMargin\0", StrL("Remove Notes Margin")},
     {CmdNotePen, "CmdNotePen\0", StrL("Notes Pen")},
     {CmdInkEraser, "CmdInkEraser\0", StrL("Ink Eraser")},
+    {CmdNotesMarginBlank, "CmdNotesMarginBlank\0", StrL("Notes Margin: Blank")},
+    {CmdNotesMarginLines, "CmdNotesMarginLines\0", StrL("Notes Margin: Lines")},
+    {CmdNotesMarginGrid, "CmdNotesMarginGrid\0", StrL("Notes Margin: Grid")},
 };
 const int gCommandsCount = dimofi(gCommands);
 

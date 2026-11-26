@@ -1192,6 +1192,18 @@ MenuDef menuDefDocumentOperations[] = {
         TrN("Remove Notes Margin"),
         CmdRemoveNotesMargin,
     },
+    {
+        TrN("Notes Margin: Blank"),
+        CmdNotesMarginBlank,
+    },
+    {
+        TrN("Notes Margin: Lines"),
+        CmdNotesMarginLines,
+    },
+    {
+        TrN("Notes Margin: Grid"),
+        CmdNotesMarginGrid,
+    },
 #endif
     {
         TrN("Insert Image..."),

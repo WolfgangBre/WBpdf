@@ -210,6 +210,8 @@ enum class MarginPages {
 };
 void AddNotesMarginInTab(WindowTab* tab, MarginPages, int percent);
 void RemoveNotesMarginInTab(WindowTab* tab);
+enum class MarginRuling : u8;
+void SetNotesRulingInTab(WindowTab* tab, MarginRuling);
 
 void SendMyselfDDE(Str cmdA, HWND targetHwnd);
 bool IsSimpleOpenCase(const Flags& i, bool isFirstWin);

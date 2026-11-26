@@ -413,8 +413,11 @@ enum {
     CmdRemoveNotesMargin = 607,
     CmdNotePen = 608,
     CmdInkEraser = 609,
+    CmdNotesMarginBlank = 610,
+    CmdNotesMarginLines = 611,
+    CmdNotesMarginGrid = 612,
 
-    CmdLast = 609,
+    CmdLast = 612,
     CmdFirstCustom = CmdLast + 100,
 
     // aliases, at the end to not mess ordering

@@ -12436,6 +12436,212 @@ static pdf_obj* SaveOrigBoxes(fz_context* ctx, pdf_document* doc, pdf_obj* page,
     return orig;
 }
 
+// The paper of a margin is drawn by content added to the page, listed in
+// /SumatraOrigBoxes so it can be taken out:
+//   /Ruling << /Style 1, /Turn 0, /Open 12 0 R, /Close 13 0 R >>
+// Contents becomes [Open, the page's own, Close]: Open saves the graphics state,
+// Close restores it and draws the lines
+constexpr const char* kRulingKey = "Ruling";
+constexpr const char* kRulingStyleKey = "Style";
+constexpr const char* kRulingTurnKey = "Turn";
+constexpr const char* kRulingOpenKey = "Open";
+constexpr const char* kRulingCloseKey = "Close";
+// in points: 7 mm between ruled lines, 5 mm squares
+constexpr float kRuledLineSpacing = 19.84f;
+constexpr float kGridSpacing = 14.17f;
+// thin light blue lines
+constexpr const char* kRulingPen = "0.5 w 0.7 0.8 0.9 RG";
+
+// lines across keep y constant, lines down keep x constant
+enum class LineDir {
+    Across,
+    Down
+};
+// the edge of a strip the spacing is measured from
+enum class LineStart {
+    Low,
+    High
+};
+
+// appends to s the lines of one strip, in page coordinates mapped by toPdf
+static void AppendLines(str::Builder& s, fz_rect strip, fz_matrix toPdf, LineDir dir, LineStart start, float step) {
+    bool across = dir == LineDir::Across;
+    float lo = across ? strip.y0 : strip.x0;
+    float hi = across ? strip.y1 : strip.x1;
+    for (float d = step; d < hi - lo; d += step) {
+        float at = start == LineStart::Low ? lo + d : hi - d;
+        fz_point a = across ? fz_make_point(strip.x0, at) : fz_make_point(at, strip.y0);
+        fz_point b = across ? fz_make_point(strip.x1, at) : fz_make_point(at, strip.y1);
+        a = fz_transform_point(a, toPdf);
+        b = fz_transform_point(b, toPdf);
+        s.Append(fmt("%.2f %.2f m %.2f %.2f l\n", a.x, a.y, b.x, b.y));
+    }
+}
+
+// turn is the view rotation: ruled lines run across the screen
+static void AppendPaper(str::Builder& s, fz_rect strip, fz_matrix toPdf, MarginRuling style, int turn) {
+    if (fz_is_empty_rect(strip)) {
+        return;
+    }
+    if (style == MarginRuling::Grid) {
+        AppendLines(s, strip, toPdf, LineDir::Across, LineStart::Low, kGridSpacing);
+        AppendLines(s, strip, toPdf, LineDir::Down, LineStart::Low, kGridSpacing);
+        return;
+    }
+    LineDir dir = turn == 90 || turn == 270 ? LineDir::Down : LineDir::Across;
+    LineStart start = turn == 180 || turn == 270 ? LineStart::High : LineStart::Low;
+    AppendLines(s, strip, toPdf, dir, start, kRuledLineSpacing);
+}
+
+// Must be called inside fz_try
+static pdf_obj* AddContentStream(fz_context* ctx, pdf_document* doc, Str content) {
+    fz_buffer* buf = fz_new_buffer_from_copied_data(ctx, (const unsigned char*)content.s, len(content));
+    pdf_obj* ref = nullptr;
+    fz_try(ctx) {
+        ref = pdf_add_stream(ctx, doc, buf, nullptr, 0);
+    }
+    fz_always(ctx) {
+        fz_drop_buffer(ctx, buf);
+    }
+    fz_catch(ctx) {
+        fz_rethrow(ctx);
+    }
+    return ref;
+}
+
+// Draws the paper on every margin of a page that has none drawn. Must be called
+// inside fz_try and a journal operation
+static void AddRuling(fz_context* ctx, pdf_document* doc, pdf_obj* page, pdf_obj* orig, MarginRuling style, int turn) {
+    fz_rect view{};
+    fz_matrix ctm{};
+    pdf_page_obj_transform(ctx, page, &view, &ctm);
+    fz_rect box = fz_transform_rect(view, ctm);
+    fz_rect base = fz_transform_rect(pdf_to_rect(ctx, pdf_dict_gets(ctx, orig, kOrigViewKey)), ctm);
+    fz_matrix toPdf = fz_invert_matrix(ctm);
+
+    // the page's content may leave the graphics state changed
+    pdf_obj* old = pdf_dict_get(ctx, page, PDF_NAME(Contents));
+    int nSave = 0;
+    int nRestore = 0;
+    if (old) {
+        pdf_obj* res = pdf_dict_get_inheritable(ctx, page, PDF_NAME(Resources));
+        pdf_count_q_balance(ctx, doc, res, old, &nSave, &nRestore);
+    }
+
+    str::Builder open;
+    for (int i = 0; i <= nSave; i++) {
+        open.Append(StrL("q\n"));
+    }
+    str::Builder close;
+    close.Append(StrL("\n"));
+    for (int i = 0; i <= nRestore; i++) {
+        close.Append(StrL("Q\n"));
+    }
+    close.Append(fmt("q %s\n", Str(kRulingPen)));
+    // the parts of box beyond base: left, right, top and bottom
+    fz_rect strips[] = {
+        fz_make_rect(box.x0, box.y0, base.x0, box.y1),
+        fz_make_rect(base.x1, box.y0, box.x1, box.y1),
+        fz_make_rect(base.x0, box.y0, base.x1, base.y0),
+        fz_make_rect(base.x0, base.y1, base.x1, box.y1),
+    };
+    for (fz_rect strip : strips) {
+        AppendPaper(close, strip, toPdf, style, turn);
+    }
+    close.Append(StrL("S Q\n"));
+
+    pdf_dict_puts_drop(ctx, orig, kRulingKey, pdf_new_dict(ctx, doc, 4));
+    pdf_obj* ruling = pdf_dict_gets(ctx, orig, kRulingKey);
+    pdf_dict_puts_drop(ctx, ruling, kRulingStyleKey, pdf_new_int(ctx, (int)style));
+    pdf_dict_puts_drop(ctx, ruling, kRulingTurnKey, pdf_new_int(ctx, turn));
+    pdf_dict_puts_drop(ctx, ruling, kRulingOpenKey, AddContentStream(ctx, doc, ToStr(open)));
+    pdf_dict_puts_drop(ctx, ruling, kRulingCloseKey, AddContentStream(ctx, doc, ToStr(close)));
+
+    // a new array: pages may share the old one
+    pdf_obj* contents = pdf_new_array(ctx, doc, 3);
+    pdf_array_push(ctx, contents, pdf_dict_gets(ctx, ruling, kRulingOpenKey));
+    if (pdf_is_array(ctx, old)) {
+        for (int i = 0; i < pdf_array_len(ctx, old); i++) {
+            pdf_array_push(ctx, contents, pdf_array_get(ctx, old, i));
+        }
+    } else if (old) {
+        pdf_array_push(ctx, contents, old);
+    }
+    pdf_array_push(ctx, contents, pdf_dict_gets(ctx, ruling, kRulingCloseKey));
+    pdf_dict_put_drop(ctx, page, PDF_NAME(Contents), contents);
+}
+
+// index of the first or last item of an array that is the object ref, or -1
+static int FindContentStream(fz_context* ctx, pdf_obj* arr, pdf_obj* ref, LineStart from) {
+    int n = pdf_array_len(ctx, arr);
+    int num = pdf_to_num(ctx, ref);
+    for (int i = 0; i < n; i++) {
+        int idx = from == LineStart::Low ? i : n - 1 - i;
+        if (pdf_to_num(ctx, pdf_array_get(ctx, arr, idx)) == num) {
+            return idx;
+        }
+    }
+    return -1;
+}
+
+// False if no paper is drawn. Content rewritten since (e.g. by a redaction) no
+// longer has our streams and stays as it is. Must be called inside fz_try
+static bool RemoveRuling(fz_context* ctx, pdf_document* doc, pdf_obj* page, pdf_obj* orig) {
+    pdf_obj* ruling = pdf_dict_gets(ctx, orig, kRulingKey);
+    if (!ruling) {
+        return false;
+    }
+    pdf_obj* old = pdf_dict_get(ctx, page, PDF_NAME(Contents));
+    int open = FindContentStream(ctx, old, pdf_dict_gets(ctx, ruling, kRulingOpenKey), LineStart::Low);
+    int close = FindContentStream(ctx, old, pdf_dict_gets(ctx, ruling, kRulingCloseKey), LineStart::High);
+    if (open >= 0 && close >= 0) {
+        int n = pdf_array_len(ctx, old);
+        pdf_obj* contents = pdf_new_array(ctx, doc, n);
+        for (int i = 0; i < n; i++) {
+            if (i != open && i != close) {
+                pdf_array_push(ctx, contents, pdf_array_get(ctx, old, i));
+            }
+        }
+        pdf_dict_put_drop(ctx, page, PDF_NAME(Contents), contents);
+    }
+    pdf_dict_dels(ctx, orig, kRulingKey);
+    return true;
+}
+
+// False if the page has no margin or already has that paper. Counts in
+// *marginPages the pages with a margin. Must be called inside fz_try
+static bool SetPageRuling(fz_context* ctx, pdf_document* doc, pdf_obj* page, MarginRuling style, int turn,
+                          int* marginPages) {
+    pdf_obj* orig = pdf_dict_gets(ctx, page, kOrigBoxesKey);
+    if (!orig) {
+        return false;
+    }
+    (*marginPages)++;
+    pdf_obj* ruling = pdf_dict_gets(ctx, orig, kRulingKey);
+    auto current = (MarginRuling)pdf_to_int(ctx, pdf_dict_gets(ctx, ruling, kRulingStyleKey));
+    bool sameTurn = style != MarginRuling::Lines || pdf_to_int(ctx, pdf_dict_gets(ctx, ruling, kRulingTurnKey)) == turn;
+    if (current == style && sameTurn) {
+        return false;
+    }
+    RemoveRuling(ctx, doc, page, orig);
+    if (style != MarginRuling::Blank) {
+        AddRuling(ctx, doc, page, orig, style, turn);
+    }
+    return true;
+}
+
+// a margin that changed size needs its paper drawn again
+static void RedrawRuling(fz_context* ctx, pdf_document* doc, pdf_obj* page, pdf_obj* orig) {
+    pdf_obj* ruling = pdf_dict_gets(ctx, orig, kRulingKey);
+    if (!ruling) {
+        return;
+    }
+    auto style = (MarginRuling)pdf_to_int(ctx, pdf_dict_gets(ctx, ruling, kRulingStyleKey));
+    int turn = pdf_to_int(ctx, pdf_dict_gets(ctx, ruling, kRulingTurnKey));
+    RemoveRuling(ctx, doc, page, orig);
+    AddRuling(ctx, doc, page, orig, style, turn);
+}
+
 // False if the page already has that margin. Sets *reveals if the margin shows
 // what the page had cropped away. Must be called inside fz_try
 static bool SetPageMargin(fz_context* ctx, pdf_document* doc, pdf_obj* page, PageSide side, float fraction,
@@ -12469,6 +12675,7 @@ static bool SetPageMargin(fz_context* ctx, pdf_document* doc, pdf_obj* page, Pag
     fz_rect crop = fz_transform_rect(want, fz_invert_matrix(ctm));
     pdf_dict_put_rect(ctx, page, PDF_NAME(MediaBox), fz_union_rect(paper, crop));
     pdf_dict_put_rect(ctx, page, PDF_NAME(CropBox), crop);
+    RedrawRuling(ctx, doc, page, orig);
     return true;
 }
 
@@ -12502,11 +12709,12 @@ static void RestorePageBox(fz_context* ctx, pdf_obj* page, pdf_obj* orig, pdf_ob
 }
 
 // False if the page has no margin. Must be called inside fz_try
-static bool RemovePageMargin(fz_context* ctx, pdf_obj* page, int* hiddenAnnots) {
+static bool RemovePageMargin(fz_context* ctx, pdf_document* doc, pdf_obj* page, int* hiddenAnnots) {
     pdf_obj* orig = pdf_dict_gets(ctx, page, kOrigBoxesKey);
     if (!orig) {
         return false;
     }
+    RemoveRuling(ctx, doc, page, orig);
     fz_rect view = pdf_to_rect(ctx, pdf_dict_gets(ctx, orig, kOrigViewKey));
     *hiddenAnnots += CountAnnotsOutside(ctx, page, view);
     RestorePageBox(ctx, page, orig, PDF_NAME(MediaBox));
@@ -12579,9 +12787,21 @@ bool EngineMupdfSetPageMargin(EngineBase* engine, int firstPage, int lastPage, P
 // the annotations that end up outside their page
 bool EngineMupdfRemovePageMargin(EngineBase* engine, int firstPage, int lastPage, int* hiddenAnnotsOut) {
     *hiddenAnnotsOut = 0;
-    return EditPageBoxes(
-        engine, "Remove notes margin", firstPage, lastPage,
-        [&](fz_context* ctx, pdf_document*, pdf_obj* page) { return RemovePageMargin(ctx, page, hiddenAnnotsOut); });
+    return EditPageBoxes(engine, "Remove notes margin", firstPage, lastPage,
+                         [&](fz_context* ctx, pdf_document* doc, pdf_obj* page) {
+                             return RemovePageMargin(ctx, doc, page, hiddenAnnotsOut);
+                         });
+}
+
+// Draws lines or a grid on the margins of the pages, or removes them.
+// marginPagesOut counts the pages with a margin. False if none changed
+bool EngineMupdfSetMarginRuling(EngineBase* engine, int firstPage, int lastPage, MarginRuling style, int turn,
+                                int* marginPagesOut) {
+    *marginPagesOut = 0;
+    return EditPageBoxes(engine, "Notes margin paper", firstPage, lastPage,
+                         [&](fz_context* ctx, pdf_document* doc, pdf_obj* page) {
+                             return SetPageRuling(ctx, doc, page, style, turn, marginPagesOut);
+                         });
 }
 
 // Where PDF (0, 0) is in page coordinates: it moves when a page grows on the
