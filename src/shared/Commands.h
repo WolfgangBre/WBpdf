@@ -408,8 +408,13 @@ enum {
     CmdImagesToPdf = 602,
     CmdExportAnnotations = 603,
     CmdLocateFile = 604,
+    CmdAddNotesMargin = 605,
+    CmdAddNotesMarginPage = 606,
+    CmdRemoveNotesMargin = 607,
+    CmdNotePen = 608,
+    CmdInkEraser = 609,
 
-    CmdLast = 604,
+    CmdLast = 609,
     CmdFirstCustom = CmdLast + 100,
 
     // aliases, at the end to not mess ordering

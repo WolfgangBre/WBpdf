@@ -95,6 +95,11 @@ static Accel gBuiltInAccelerators[] = {
     {{kCtrl | kVirt, 'G'}, CmdGoToPage},
     {{kVirt, 'G'}, CmdGoToPage},
     {{kCtrl | kVirt, 'K'}, CmdCommandPalette},
+#if !defined(SUMATRA_NG)
+    // neighbor keys, to switch between writing notes and erasing them
+    {{kCtrl | kVirt, 'H'}, CmdNotePen},
+    {{kCtrl | kVirt, 'J'}, CmdInkEraser},
+#endif
     //{{kAlt | kVirt, 'K'}, CmdCommandPaletteOnlyTabs}, // removed in 3.6
     // the palette's mode prefixes, typed as ASCII accelerators (any layout)
     {{0, '>'}, CmdCommandPalette},

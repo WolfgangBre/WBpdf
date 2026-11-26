@@ -31,6 +31,7 @@
 #include "MainWindow.h"
 #include "Canvas.h"
 #include "CanvasCommon.h"
+#include "RenderCache.h"
 #include "Selection.h"
 #include "SelectTextKeyboard.h"
 #include "Commands.h"
@@ -116,6 +117,32 @@ static void SetInkAnnotationPlacementCursor() {
     }
 }
 
+// a circle the size of what it erases; dark with a light ring, to show on any page
+static const char* kEraserCursorSvg =
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <circle cx="12" cy="12" r="11" stroke="#ffffff" stroke-width="2" />
+  <circle cx="12" cy="12" r="10" stroke="#000000" stroke-width="1.5" />
+</svg>)";
+
+static void SetEraserCursor() {
+    static HCURSOR cursor = nullptr;
+    static int cursorDx = 0;
+    int dx = (2 * DpiScale(kInkEraserRadiusPx)) + 1;
+    // the scale of the window's screen can change
+    if (!cursor || dx != cursorDx) {
+        if (cursor) {
+            DestroyCursor(cursor);
+        }
+        cursor = CreateSvgPlacementCursor(kEraserCursorSvg, dx, dx, ThemeWindowTextColor(), dx / 2, dx / 2);
+        cursorDx = dx;
+    }
+    if (cursor) {
+        SetCursor(cursor);
+    } else {
+        SetCursorCached(IDC_CROSS);
+    }
+}
+
 void SetPlacementCursor(MainWindow* win) {
     switch (KindOf(win)) {
         case AnnotPlacementKind::Text:
@@ -123,6 +150,9 @@ void SetPlacementCursor(MainWindow* win) {
             break;
         case AnnotPlacementKind::Ink:
             SetInkAnnotationPlacementCursor();
+            break;
+        case AnnotPlacementKind::Eraser:
+            SetEraserCursor();
             break;
         case AnnotPlacementKind::FreeText:
         case AnnotPlacementKind::Stamp:
@@ -487,25 +517,33 @@ static void PaintShapePlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
     gs.DrawEllipse(&pen, start.x - markerHalf, start.y - markerHalf, markerSize, markerSize);
 }
 
-static void PaintInkPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
-    AnnotPlacement& p = win->annotPlacement;
-    int pageNo = p.pageNo;
-    if (!IsPlacingInkAnnotation(win) || !dm->ValidPageNo(pageNo) || !dm->PageVisible(pageNo) || len(p.points) == 0) {
+// The color and width the pen of cmdId draws with
+void InkPlacementArgs(int cmdId, AnnotCreateArgs& args) {
+    args.annotType = AnnotationType::Ink;
+    SetAnnotCreateArgs(args, FindCustomCommand(cmdId));
+    if (OrigCommandId(cmdId) != CmdNotePen) {
         return;
     }
+    ParsedColor* col = GetParsedColor(gSettings->annotations.notePenColor);
+    if (col && col->parsedOk) {
+        args.col = *col;
+    }
+    args.borderWidth = gSettings->annotations.notePenWidth;
+}
 
+// Strokes in page coordinates, as the saved annotation will look at this zoom
+static void PaintInkStrokes(HDC hdc, DisplayModel* dm, int pageNo, const AnnotCreateArgs& args,
+                            const Vec<int>& strokeCounts, const Vec<PointF>& points) {
     Gdiplus::Graphics gs(hdc);
     gs.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    // the stroke the ink button's drop-down is set to make: its color at its
-    // opacity, as wide as the saved stroke will be at this zoom
-    Color col = GetParsedColor(gSettings->annotations.inkColor, kInkDefaultColor);
+    Color col = args.col.parsedOk ? args.col.col : kInkDefaultColor;
     u8 r, g, b;
     UnpackColor(col, r, g, b);
     u8 a = GetAlpha(col);
     // no alpha written out is opaque
     Gdiplus::Color strokeCol(a == 0 ? 255 : a, r, g, b);
     Gdiplus::REAL width = (Gdiplus::REAL)std::max(DpiScale(2), 1);
-    int bw = gSettings->annotations.inkBorderWidth;
+    int bw = args.borderWidth;
     if (bw > 0) {
         width = (Gdiplus::REAL)std::max(1.f, (float)bw * PxPerPagePt(dm, pageNo));
     }
@@ -517,15 +555,15 @@ static void PaintInkPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
     pen.SetLineJoin(Gdiplus::LineJoinRound);
 
     // a temp array, not a Vec: Gdiplus::Point isn't trivially copyable
-    Gdiplus::Point* pts = AllocArrayTemp<Gdiplus::Point>(len(p.points));
+    Gdiplus::Point* pts = AllocArrayTemp<Gdiplus::Point>(len(points));
     int pointIdx = 0;
-    for (int count : p.strokeCounts) {
-        if (count <= 0 || pointIdx >= len(p.points)) {
+    for (int count : strokeCounts) {
+        if (count <= 0 || pointIdx >= len(points)) {
             continue;
         }
         int nPts = 0;
-        for (int i = 0; i < count && pointIdx < len(p.points); i++) {
-            Point pt = dm->CvtToScreen(pageNo, p.points[pointIdx++]);
+        for (int i = 0; i < count && pointIdx < len(points); i++) {
+            Point pt = dm->CvtToScreen(pageNo, points[pointIdx++]);
             pts[nPts++] = Gdiplus::Point(pt.x, pt.y);
         }
         if (nPts == 0) {
@@ -542,8 +580,99 @@ static void PaintInkPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
     }
 }
 
+static void PaintInkPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
+    AnnotPlacement& p = win->annotPlacement;
+    int pageNo = p.pageNo;
+    if (!IsPlacingInkAnnotation(win) || !dm->ValidPageNo(pageNo) || !dm->PageVisible(pageNo) || len(p.points) == 0) {
+        return;
+    }
+    AnnotCreateArgs args;
+    InkPlacementArgs(p.cmdId, args);
+    PaintInkStrokes(hdc, dm, pageNo, args, p.strokeCounts, p.points);
+}
+
+//--- Committed strokes
+//
+// A stroke becomes an annotation as soon as the button goes up, but the page
+// shows its old bitmap until it is rendered again. The stroke is painted on top
+// until then, so it doesn't blink.
+
+struct InkGhost {
+    MainWindow* win = nullptr;
+    // compared only: it may be gone
+    DisplayModel* dm = nullptr;
+    int pageNo = 0;
+    int cmdId = 0;
+    Vec<int> strokeCounts;
+    Vec<PointF> points;
+};
+
+static Vec<InkGhost*> gInkGhosts;
+
+void PlacementDropInkGhosts(MainWindow* win) {
+    for (int i = len(gInkGhosts) - 1; i >= 0; i--) {
+        InkGhost* ghost = gInkGhosts[i];
+        if (ghost->win == win) {
+            VecRemoveAt(gInkGhosts, i);
+            delete ghost;
+        }
+    }
+}
+
+static int CountInkGhosts(MainWindow* win) {
+    int n = 0;
+    for (InkGhost* ghost : gInkGhosts) {
+        n += ghost->win == win ? 1 : 0;
+    }
+    return n;
+}
+
+static void PaintInkGhosts(MainWindow* win, HDC hdc, DisplayModel* dm) {
+    if (CountInkGhosts(win) == 0) {
+        return;
+    }
+    // the page bitmaps painted below have the strokes now
+    if (gRenderCache->VisibleTargetTilesReady(dm)) {
+        PlacementDropInkGhosts(win);
+        return;
+    }
+    for (InkGhost* ghost : gInkGhosts) {
+        if (ghost->win != win || ghost->dm != dm || !dm->ValidPageNo(ghost->pageNo) ||
+            !dm->PageVisible(ghost->pageNo)) {
+            continue;
+        }
+        AnnotCreateArgs args;
+        InkPlacementArgs(ghost->cmdId, args);
+        PaintInkStrokes(hdc, dm, ghost->pageNo, args, ghost->strokeCounts, ghost->points);
+    }
+}
+
+// The mouse button went up: the stroke becomes an annotation and the pen stays on
+void PlacementInkStrokeDone(MainWindow* win) {
+    AnnotPlacement& p = win->annotPlacement;
+    DisplayModel* dm = win->AsFixed();
+    if (dm && dm->ValidPageNo(p.pageNo) && len(p.points) > 0) {
+        auto* ghost = new InkGhost();
+        ghost->win = win;
+        ghost->dm = dm;
+        ghost->pageNo = p.pageNo;
+        ghost->cmdId = p.cmdId;
+        ghost->strokeCounts = p.strokeCounts;
+        ghost->points = p.points;
+        VecAppend(gInkGhosts, ghost);
+        PlacementRunCreateCmd(win, p.cmdId, dm->CvtToScreen(p.pageNo, VecLast(p.points)));
+    }
+    VecClear(p.points);
+    VecClear(p.strokeCounts);
+    p.pageNo = -1;
+}
+
 void PaintAnnotationPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
-    if (!win || !dm || !IsPlacingAnnotation(win)) {
+    if (!win || !dm) {
+        return;
+    }
+    PaintInkGhosts(win, hdc, dm);
+    if (!IsPlacingAnnotation(win)) {
         return;
     }
     PaintPointPlacement(win, hdc, dm);
@@ -656,6 +785,10 @@ TempStr AnnotationPlacementStateTemp(MainWindow* win) {
             "message=%s\n",
             ink ? 1 : 0, notif ? 1 : 0, penCursor ? 1 : 0, ink && p.mouseDown ? 1 : 0, ink ? len(p.strokeCounts) : 0,
             ink ? len(p.points) : 0, ink ? p.cmdId : 0, ink ? p.pageNo : -1, message));
+        out.Append(fmt("inkGhosts n=%d\n", CountInkGhosts(win)));
+        bool eraser = IsPlacingEraser(win);
+        out.Append(fmt("eraserPlacement active=%d erasing=%d cmd=%d\n", eraser ? 1 : 0, p.erasing ? 1 : 0,
+                       eraser ? p.cmdId : 0));
     }
     {
         bool on = KindOf(win) == AnnotPlacementKind::Highlighter;

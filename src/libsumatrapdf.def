@@ -1183,6 +1183,10 @@ EXPORTS
 
 
 	pdf_dict_del
+	pdf_dict_dels
+	pdf_new_rect
+	pdf_to_rect
+	pdf_sync_open_pages
 
 
 

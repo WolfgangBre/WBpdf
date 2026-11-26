@@ -104,6 +104,16 @@ void PlacementRunCreateCmd(MainWindow* win, int cmdId, Point pt) {
     ExecuteAnnotCreateCmd(win, cmdId, true, pt);
 }
 
+// each stroke ends the mode and starts it again
+void PlacementInkStrokeDone(MainWindow* win) {
+    int cmdId = win->annotPlacement.cmdId;
+    FinishInkAnnotationPlacement(win);
+    StartAnnotationPlacement(win, cmdId);
+}
+
+// ng paints no strokes over the page
+void PlacementDropInkGhosts(MainWindow*) {}
+
 void StartAnnotationPlacement(MainWindow* win, int cmdId) {
     DisplayModel* dm = win ? win->AsFixed() : nullptr;
     WindowTab* tab = win ? win->CurrentTab() : nullptr;

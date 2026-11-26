@@ -12307,6 +12307,21 @@ static void ResyncWrapperList(EngineMupdf* e, int pageNo, Vec<Annotation*>& wrap
     wrappers = res;
 }
 
+// Reads the page sizes again after their boxes changed. Caller holds docLock
+static void ReloadPageBoxes(EngineMupdf* e) {
+    Vec<RectF> old;
+    for (int i = 0; i < e->pageCount; i++) {
+        VecAppend(old, (*e->chapterPages[0])[i]->mediabox);
+    }
+    LoadPdfPageMediaboxes(e);
+    for (int i = 0; i < e->pageCount; i++) {
+        if ((*e->chapterPages[0])[i]->mediabox != old[i]) {
+            e->pageBoxGen++;
+            return;
+        }
+    }
+}
+
 // Undo / redo restores objects under our feet: MuPDF re-syncs each open page,
 // which frees the pdf_annot of an annotation that went away and makes a fresh
 // one for an annotation that came back. Bring our wrappers in line and drop
@@ -12315,6 +12330,10 @@ static void SyncPagesAfterUndoRedo(EngineMupdf* e, Vec<Annotation*>& removedOut)
     auto* ctx = e->Ctx();
     ScopedRecursiveMutex pagesScope(&e->pagesLock);
     ScopedMutex renderScope(&e->renderLock);
+    if (e->pageBoxesEdited) {
+        ScopedRecursiveMutex docScope(&e->docLock);
+        ReloadPageBoxes(e);
+    }
     ForEachPageInfo(e, [&](FzPageInfo* pi) {
         if (!pi || !pi->page) {
             return;
@@ -12353,6 +12372,242 @@ static void SyncPagesAfterUndoRedo(EngineMupdf* e, Vec<Annotation*>& removedOut)
         InvalidateFzPageAfterContentChange(e, pi);
         e->InvalidateTextForPage(pi->pageNo);
     });
+}
+
+//--- page margins for taking notes
+//
+// A margin enlarges the visible box of a page on one side. What the page had
+// before is kept in the page itself, so the margin can be removed after a save:
+//
+//   /SumatraOrigBoxes <<
+//     /MediaBox, /CropBox   the page's own entries, if it had them
+//     /View                 the visible box
+//     /Paper                the MediaBox, possibly inherited
+//   >>
+
+constexpr const char* kOrigBoxesKey = "SumatraOrigBoxes";
+constexpr const char* kOrigViewKey = "View";
+constexpr const char* kOrigPaperKey = "Paper";
+// in points: boxes this close are the same
+constexpr float kPageBoxTolerance = 0.05f;
+
+static bool SamePageBox(fz_rect a, fz_rect b) {
+    return fabsf(a.x0 - b.x0) < kPageBoxTolerance && fabsf(a.y0 - b.y0) < kPageBoxTolerance &&
+           fabsf(a.x1 - b.x1) < kPageBoxTolerance && fabsf(a.y1 - b.y1) < kPageBoxTolerance;
+}
+
+// base is the visible box before any margin: the new edge is fraction of its
+// width (or height) past its own. The other sides of box don't move
+static fz_rect BoxWithMargin(fz_rect box, fz_rect base, PageSide side, float fraction) {
+    float dx = (base.x1 - base.x0) * fraction;
+    float dy = (base.y1 - base.y0) * fraction;
+    switch (side) {
+        case PageSide::Left:
+            box.x0 = base.x0 - dx;
+            break;
+        case PageSide::Top:
+            box.y0 = base.y0 - dy;
+            break;
+        case PageSide::Right:
+            box.x1 = base.x1 + dx;
+            break;
+        case PageSide::Bottom:
+            box.y1 = base.y1 + dy;
+            break;
+    }
+    return box;
+}
+
+// Must be called inside fz_try and a journal operation
+static pdf_obj* SaveOrigBoxes(fz_context* ctx, pdf_document* doc, pdf_obj* page, fz_rect view) {
+    fz_rect paper = pdf_to_rect(ctx, pdf_dict_get_inheritable(ctx, page, PDF_NAME(MediaBox)));
+    pdf_dict_puts_drop(ctx, page, kOrigBoxesKey, pdf_new_dict(ctx, doc, 4));
+    pdf_obj* orig = pdf_dict_gets(ctx, page, kOrigBoxesKey);
+    pdf_obj* mediaBox = pdf_dict_get(ctx, page, PDF_NAME(MediaBox));
+    if (mediaBox) {
+        pdf_dict_put(ctx, orig, PDF_NAME(MediaBox), mediaBox);
+    }
+    pdf_obj* cropBox = pdf_dict_get(ctx, page, PDF_NAME(CropBox));
+    if (cropBox) {
+        pdf_dict_put(ctx, orig, PDF_NAME(CropBox), cropBox);
+    }
+    pdf_dict_puts_drop(ctx, orig, kOrigViewKey, pdf_new_rect(ctx, doc, view));
+    pdf_dict_puts_drop(ctx, orig, kOrigPaperKey, pdf_new_rect(ctx, doc, paper));
+    return orig;
+}
+
+// False if the page already has that margin. Sets *reveals if the margin shows
+// what the page had cropped away. Must be called inside fz_try
+static bool SetPageMargin(fz_context* ctx, pdf_document* doc, pdf_obj* page, PageSide side, float fraction,
+                          bool* reveals) {
+    fz_rect view{};
+    fz_matrix ctm{};
+    pdf_page_obj_transform(ctx, page, &view, &ctm);
+    pdf_obj* orig = pdf_dict_gets(ctx, page, kOrigBoxesKey);
+    fz_rect origView = orig ? pdf_to_rect(ctx, pdf_dict_gets(ctx, orig, kOrigViewKey)) : view;
+
+    // sides are those of the page as shown, so compute there
+    fz_rect box = fz_transform_rect(view, ctm);
+    fz_rect base = fz_transform_rect(origView, ctm);
+    fz_rect want = BoxWithMargin(box, base, side, fraction);
+    if (SamePageBox(box, want)) {
+        return false;
+    }
+
+    if (!orig) {
+        orig = SaveOrigBoxes(ctx, doc, page, view);
+    }
+    fz_rect paper = pdf_to_rect(ctx, pdf_dict_gets(ctx, orig, kOrigPaperKey));
+    fz_rect shownPaper = fz_transform_rect(paper, ctm);
+    // the paper reaches past the visible box on that side
+    fz_rect uncropped = BoxWithMargin(base, shownPaper, side, 0);
+    if (!SamePageBox(fz_union_rect(base, uncropped), base)) {
+        *reveals = true;
+    }
+
+    // the visible box is the CropBox clipped to the MediaBox: enlarge both
+    fz_rect crop = fz_transform_rect(want, fz_invert_matrix(ctm));
+    pdf_dict_put_rect(ctx, page, PDF_NAME(MediaBox), fz_union_rect(paper, crop));
+    pdf_dict_put_rect(ctx, page, PDF_NAME(CropBox), crop);
+    return true;
+}
+
+// annotations that don't overlap view. Must be called inside fz_try
+static int CountAnnotsOutside(fz_context* ctx, pdf_obj* page, fz_rect view) {
+    pdf_obj* annots = pdf_dict_get(ctx, page, PDF_NAME(Annots));
+    int n = pdf_array_len(ctx, annots);
+    int outside = 0;
+    for (int i = 0; i < n; i++) {
+        pdf_obj* annot = pdf_array_get(ctx, annots, i);
+        pdf_obj* subtype = pdf_dict_get(ctx, annot, PDF_NAME(Subtype));
+        if (pdf_name_eq(ctx, subtype, PDF_NAME(Link)) || pdf_name_eq(ctx, subtype, PDF_NAME(Popup))) {
+            continue;
+        }
+        fz_rect r = pdf_dict_get_rect(ctx, annot, PDF_NAME(Rect));
+        if (r.x1 <= view.x0 || r.x0 >= view.x1 || r.y1 <= view.y0 || r.y0 >= view.y1) {
+            outside++;
+        }
+    }
+    return outside;
+}
+
+// give the page back its own entry name, or none if it inherited it
+static void RestorePageBox(fz_context* ctx, pdf_obj* page, pdf_obj* orig, pdf_obj* name) {
+    pdf_obj* own = pdf_dict_get(ctx, orig, name);
+    if (own) {
+        pdf_dict_put(ctx, page, name, own);
+    } else {
+        pdf_dict_del(ctx, page, name);
+    }
+}
+
+// False if the page has no margin. Must be called inside fz_try
+static bool RemovePageMargin(fz_context* ctx, pdf_obj* page, int* hiddenAnnots) {
+    pdf_obj* orig = pdf_dict_gets(ctx, page, kOrigBoxesKey);
+    if (!orig) {
+        return false;
+    }
+    fz_rect view = pdf_to_rect(ctx, pdf_dict_gets(ctx, orig, kOrigViewKey));
+    *hiddenAnnots += CountAnnotsOutside(ctx, page, view);
+    RestorePageBox(ctx, page, orig, PDF_NAME(MediaBox));
+    RestorePageBox(ctx, page, orig, PDF_NAME(CropBox));
+    pdf_dict_dels(ctx, page, kOrigBoxesKey);
+    return true;
+}
+
+// Runs edit on the objects of pages [firstPage, lastPage] as one undo step,
+// then re-reads the sizes and drops what was cached for the old ones. The caller
+// must have stopped renders and searches: PageMediabox() takes no lock.
+// False if no page changed
+template <typename Fn>
+static bool EditPageBoxes(EngineBase* engine, const char* opName, int firstPage, int lastPage, const Fn& edit) {
+    EngineMupdf* e = AsEngineMupdf(engine);
+    if (!e || !e->pdfdoc || firstPage < 1 || lastPage > e->pageCount || firstPage > lastPage) {
+        return false;
+    }
+    auto* ctx = e->Ctx();
+    ScopedEngineOperation op(engine, opName);
+    ScopedRecursiveMutex pagesScope(&e->pagesLock);
+    bool changed = false;
+    {
+        ScopedRecursiveMutex docScope(&e->docLock);
+        for (int pageNo = firstPage; pageNo <= lastPage; pageNo++) {
+            fz_var(changed);
+            fz_try(ctx) {
+                pdf_obj* page = pdf_lookup_page_obj(ctx, e->pdfdoc, pageNo - 1);
+                if (edit(ctx, e->pdfdoc, page)) {
+                    changed = true;
+                }
+            }
+            fz_catch(ctx) {
+                fz_report_error(ctx);
+                logf("EditPageBoxes: failed on page %d\n", pageNo);
+            }
+        }
+        // reloads the links of loaded pages, which are in page coordinates
+        fz_try(ctx) {
+            pdf_sync_open_pages(ctx, e->pdfdoc);
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+        }
+    }
+    if (!changed) {
+        return false;
+    }
+    e->pageBoxesEdited = true;
+    // same resync as after an undo; no annotation goes away
+    Vec<Annotation*> removed;
+    SyncPagesAfterUndoRedo(e, removed);
+    e->modifiedAnnotations = true;
+    StartLoadingFileBytes(e);
+    return true;
+}
+
+// Gives the pages a blank margin on side, fraction of their original size.
+// Calling it again doesn't widen them further
+bool EngineMupdfSetPageMargin(EngineBase* engine, int firstPage, int lastPage, PageSide side, float fraction,
+                              bool* revealsOut) {
+    *revealsOut = false;
+    return EditPageBoxes(engine, "Add notes margin", firstPage, lastPage,
+                         [&](fz_context* ctx, pdf_document* doc, pdf_obj* page) {
+                             return SetPageMargin(ctx, doc, page, side, fraction, revealsOut);
+                         });
+}
+
+// Restores the boxes the pages had before their margins. hiddenAnnotsOut counts
+// the annotations that end up outside their page
+bool EngineMupdfRemovePageMargin(EngineBase* engine, int firstPage, int lastPage, int* hiddenAnnotsOut) {
+    *hiddenAnnotsOut = 0;
+    return EditPageBoxes(
+        engine, "Remove notes margin", firstPage, lastPage,
+        [&](fz_context* ctx, pdf_document*, pdf_obj* page) { return RemovePageMargin(ctx, page, hiddenAnnotsOut); });
+}
+
+// Where PDF (0, 0) is in page coordinates: it moves when a page grows on the
+// left or the top
+PointF EngineMupdfPageOrigin(EngineBase* engine, int pageNo) {
+    EngineMupdf* e = AsEngineMupdf(engine);
+    if (!e || !e->pdfdoc || pageNo < 1 || pageNo > e->pageCount) {
+        return {};
+    }
+    auto* ctx = e->Ctx();
+    ScopedRecursiveMutex docScope(&e->docLock);
+    fz_matrix ctm = fz_identity;
+    fz_try(ctx) {
+        pdf_obj* page = pdf_lookup_page_obj(ctx, e->pdfdoc, pageNo - 1);
+        pdf_page_obj_transform(ctx, page, nullptr, &ctm);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return {};
+    }
+    return PointF(ctm.e, ctm.f);
+}
+
+int EngineMupdfPageBoxGen(EngineBase* engine) {
+    EngineMupdf* e = AsEngineMupdf(engine);
+    return e ? e->pageBoxGen : 0;
 }
 
 //--- merging PDFs

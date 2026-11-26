@@ -415,6 +415,11 @@ const commandsRaw = [
     "CmdImagesToPdf", "Make PDF From Images...",
     "CmdExportAnnotations", "Export Annotations...",
     "CmdLocateFile", "Locate File...",
+    "CmdAddNotesMargin", "Add Notes Margin",
+    "CmdAddNotesMarginPage", "Add Notes Margin To Current Page",
+    "CmdRemoveNotesMargin", "Remove Notes Margin",
+    "CmdNotePen", "Notes Pen",
+    "CmdInkEraser", "Ink Eraser",
 ];
 
 // removed slots are dropped: nothing outside the generators should see them

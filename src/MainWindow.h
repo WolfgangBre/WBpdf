@@ -198,6 +198,8 @@ enum class AnnotPlacementKind {
     Ink,
     // not placed: each text selection made while it's on is highlighted
     Highlighter,
+    // removes the ink strokes it is dragged over
+    Eraser,
 };
 
 struct AnnotPlacement {
@@ -214,6 +216,8 @@ struct AnnotPlacement {
     bool mouseDown = false;
     bool didDrag = false;
     bool constrain = false;
+    // an eraser drag is under way: one undo step
+    bool erasing = false;
 
     void Reset();
 };

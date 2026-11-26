@@ -4247,6 +4247,14 @@ constexpr UINT WM_POINTERUPDATE = 0x0245;
 constexpr int kSumatraPtTouch = 2;
 constexpr int kSumatraPtPen = 3;
 
+// from tpcshrd.h: while drawing, a pen held still or flicked draws, rather than
+// opening a menu or navigating
+constexpr UINT kMsgTabletQueryGestureStatus = 0x02CC;
+constexpr LRESULT kTabletNoPressAndHold = 0x00000001;
+constexpr LRESULT kTabletNoPenTapFeedback = 0x00000008;
+constexpr LRESULT kTabletNoBarrelFeedback = 0x00000010;
+constexpr LRESULT kTabletNoFlicks = 0x00010000;
+
 // pointer message flags (in HIWORD of wParam)
 constexpr int kSumatraPointerMessageFlagInContact = 0x0004;
 
@@ -4386,11 +4394,17 @@ static bool OnPointerMessage(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, LP
     SumatraPointerPenInfo penInfo{};
     bool eraser = DynGetPointerPenInfo && DynGetPointerPenInfo(pointerId, &penInfo) &&
                   (penInfo.penFlags & (kSumatraPenFlagInverted | kSumatraPenFlagEraser)) != 0;
-    if (eraser && IsPlacingInkAnnotation(win)) {
+    if (eraser && (IsPlacingInkAnnotation(win) || IsPlacingEraser(win))) {
         WORD flags = HIWORD(wp);
         bool inContact = (flags & kSumatraPointerMessageFlagInContact) != 0;
         if (msg == WM_POINTERDOWN || (msg == WM_POINTERUPDATE && inContact)) {
-            AnnotationPlacementEraseAt(win, pt);
+            if (win->annotPlacement.erasing) {
+                AnnotationPlacementEraseMove(win, pt);
+            } else {
+                AnnotationPlacementEraseDown(win, pt);
+            }
+        } else {
+            AnnotationPlacementEraseEnd(win);
         }
         return true;
     }
@@ -4465,6 +4479,7 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
 
         case WM_CAPTURECHANGED:
             ReadingBarCancelDrag(win);
+            AnnotationPlacementEraseEnd(win);
             return 0;
 
         case WM_LBUTTONDBLCLK:
@@ -4569,6 +4584,12 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
                 return 0;
             }
             return DefWindowProc(hwnd, msg, wp, lp);
+
+        case kMsgTabletQueryGestureStatus:
+            if (!IsPlacingInkAnnotation(win)) {
+                goto def;
+            }
+            return kTabletNoPressAndHold | kTabletNoPenTapFeedback | kTabletNoBarrelFeedback | kTabletNoFlicks;
 
         case WM_NCPAINT:
             // Do not call ShowScrollBar here. Visibility is owned by

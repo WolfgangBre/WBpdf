@@ -9,6 +9,8 @@ extern Kind kNotifPolyLineAnnotationPlacement;
 extern Kind kNotifShapeAnnotationPlacement;
 extern Kind kNotifInkAnnotationPlacement;
 extern Kind kNotifHighlighterPlacement;
+extern Kind kNotifEraserPlacement;
+constexpr int kInkEraserRadiusPx = 10;
 void FreeTextPlacementArgs(int cmdId, AnnotCreateArgs& args);
 int FreeTextFontSize(const AnnotCreateArgs& args);
 float FreeTextPadding(const AnnotCreateArgs& args);
@@ -32,6 +34,8 @@ bool PlacePointAnnotationAt(MainWindow* win, Point pt);
 // implemented by each app
 void CommitPlacementCommand(MainWindow* win, Point pt);
 void SetPlacementCursor(MainWindow* win);
+// the mouse button went up: make the stroke, leave the pen on
+void PlacementInkStrokeDone(MainWindow* win);
 
 // Free text is placed like a stamp: a preview box the size of the annotation
 // follows the cursor and a click creates it there. MuPDF lays free text out

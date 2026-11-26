@@ -690,6 +690,9 @@ import { testit as ctxMenuScroll } from "./ctx-menu-scroll.ts";
 
 import { testit as issue6587 } from "./issue-6587.ts";
 import { testit as issue6588 } from "./issue-6588.ts";
+import { testit as notesMargin } from "./notes-margin.ts";
+import { testit as notePen } from "./note-pen.ts";
+import { testit as noteEraser } from "./note-eraser.ts";
 
 async function annotationClipboardTests(): Promise<void> {
   beginSharedControlledSession();
@@ -710,6 +713,9 @@ export const tests: NamedTest[] = [
   ["issue-6359", issue6359],
   ["touch-long-press-select", touchLongPressSelect],
   ["pen-input", penInput],
+  ["notes-margin", notesMargin],
+  ["note-pen", notePen],
+  ["note-eraser", noteEraser],
   ["tab-drag-to-window", tabDragToWindow],
   ["issue-6270", issue6270],
   ["issue-5938", issue5938],

@@ -322,6 +322,8 @@ ParsedColor* AnnotPresetColorSetting(int cmdId) {
             return &a.circleColor;
         case CmdCreateAnnotPolygon:
             return &a.polygonColor;
+        case CmdNotePen:
+            return &a.notePenColor;
         case CmdCreateAnnotInk:
             return &a.inkColor;
         case CmdCreateAnnotStamp:
@@ -355,6 +357,9 @@ static Color AnnotDefaultColor(int cmdId) {
         case CmdCreateAnnotInk:
             // 40% yellow, Annotations.InkColor's default
             return 0x6600ffff;
+        case CmdNotePen:
+            // dark blue, Annotations.NotePenColor's default
+            return MkRgb(0x1a, 0x3c, 0x8c);
     }
     return kColorUnset;
 }
@@ -608,6 +613,10 @@ void EnsureAnnotPresetColor(int cmdId, Color col) {
 ToolbarButtonInfo gPdfAnnotationButtons[] = {
     {gIconAnnotHighlightBrush, CmdAnnotationHighlightBrush, TrN("Highlighter: select text to highlight it")},
     {gIconAnnotInk, CmdCreateAnnotInk, TrN("Ink")},
+#if !defined(SUMATRA_NG)
+    {gIconNotePen, CmdNotePen, TrN("Notes Pen")},
+    {gIconInkEraser, CmdInkEraser, TrN("Ink Eraser")},
+#endif
     {gIconAnnotHighlight, CmdCreateAnnotHighlight, TrN("Highlight Selection")},
     {gIconAnnotUnderline, CmdCreateAnnotUnderline, TrN("Underline")},
     {gIconAnnotSquiggly, CmdCreateAnnotSquiggly, TrN("Squiggly")},

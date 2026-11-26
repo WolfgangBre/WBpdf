@@ -127,6 +127,17 @@ void EngineMupdfStartLoadAllAnnotations(EngineBase*, const Vec<int>& firstPages,
 void EngineMupdfLoadAnnotsForPage(EngineBase*, int pageNo);
 void EngineMupdfCancelLoadAllAnnotations(EngineBase*);
 bool EngineMupdfApplyRedactions(EngineBase*, Vec<Annotation*>& deletedOut);
+// a side of a page as PageMediabox() sees it, before the view rotation
+enum class PageSide : u8 {
+    Left,
+    Top,
+    Right,
+    Bottom
+};
+bool EngineMupdfSetPageMargin(EngineBase*, int firstPage, int lastPage, PageSide, float fraction, bool* revealsOut);
+bool EngineMupdfRemovePageMargin(EngineBase*, int firstPage, int lastPage, int* hiddenAnnotsOut);
+PointF EngineMupdfPageOrigin(EngineBase*, int pageNo);
+int EngineMupdfPageBoxGen(EngineBase*);
 void EngineMupdfBeginOperation(EngineBase*, const char* name);
 void EngineMupdfEndOperation(EngineBase*);
 enum class UndoDir {

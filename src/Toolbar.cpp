@@ -328,8 +328,6 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
 
     bool showPdfAnnotationsToolbar = win->pdfAnnotationsToolbarEnabled && ctx->isPdf && ctx->supportsAnnots;
     SetPdfAnnotationsToolbarVisible(win, showPdfAnnotationsToolbar);
-    // a placement mode (ink, shape, highlighter...) owns the page until it ends
-    bool annotButtonsEnabled = showPdfAnnotationsToolbar && !IsPlacingAnnotation(win);
     bool annotVisibilityChanged = false;
     for (int i = 0; i < kPdfAnnotationButtonsCount; i++) {
         const ToolbarButtonInfo& bi = gPdfAnnotationButtons[i];
@@ -339,7 +337,9 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
         CommandVisibility v = GetCommandVisibility(bi.cmdId, *ctx, CommandSurface::Toolbar);
         bool remove = CommandShouldRemove(v);
         annotVisibilityChanged |= SetPdfAnnotationButtonHiddenByIdx(win, i, remove);
-        SetPdfAnnotationButtonEnabledByIdx(win, i, annotButtonsEnabled && !CommandShouldDisable(v) && !remove);
+        // a placement mode (shape, highlighter...) owns the page until it ends
+        bool usable = showPdfAnnotationsToolbar && PlacementAllowsButton(win, bi.cmdId);
+        SetPdfAnnotationButtonEnabledByIdx(win, i, usable && !CommandShouldDisable(v) && !remove);
         if (bi.cmdId == CmdSaveAnnotations) {
             // name the file it writes to, like the annotation list's Save button
             WindowTab* tab = win->CurrentTab();
@@ -501,7 +501,14 @@ static int ToolbarNaturalWidth(MainWindow* win) {
     dx += 2 * DpiScale(kToolbarRowPadX);
     // the Edit PDF row, when shown, can be wider than the buttons row (#6587)
     if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
-        dx = std::max(dx, tb->annotationRow->MinIntrinsicWidth(tb->rowDy));
+        // as one line: the Wrap's own minimum is its widest button
+        int annotDx = 2 * DpiScale(kToolbarRowPadX);
+        for (VirtCtrl* w : tb->annotationItems) {
+            if (w && w->GetVisibility() != Visibility::Collapse) {
+                annotDx += w->MinIntrinsicWidth(tb->rowDy);
+            }
+        }
+        dx = std::max(dx, annotDx);
     }
     return dx;
 }
@@ -1037,9 +1044,9 @@ static void OnToolbarButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
         ev->didHandle = true;
         return;
     }
-    // annotation buttons are disabled while a placement mode is on
+    // most annotation buttons are disabled while a placement mode is on
     ToolbarVirt* tbv = win->toolbarVirt;
-    if (tbv && IsPlacingAnnotation(win) && VecContains(tbv->annotationItems, w)) {
+    if (tbv && !PlacementAllowsButton(win, cmdId) && VecContains(tbv->annotationItems, w)) {
         return;
     }
     // right-click: the drop-down, not the button's command
@@ -1652,7 +1659,7 @@ static void ToolbarHoverDropdownOnMouseMove(MainWindow* win, const Point* client
         cmdId = w->id;
     }
     // except annotation buttons disabled by a placement mode
-    if (w && IsPlacingAnnotation(win) && VecContains(tb->annotationItems, w)) {
+    if (w && !PlacementAllowsButton(win, w->id) && VecContains(tb->annotationItems, w)) {
         cmdId = 0;
     }
 
@@ -1849,10 +1856,23 @@ constexpr int kAnnotColorsPad = 10;
 // the buttons that offer the preset colors
 // Redact is left out: its color is the box that covers the text, not a choice
 static const int kAnnotColorCmds[] = {
-    CmdAnnotationHighlightBrush, CmdCreateAnnotHighlight, CmdCreateAnnotUnderline, CmdCreateAnnotSquiggly,
-    CmdCreateAnnotStrikeOut,     CmdCreateAnnotText,      CmdCreateAnnotFreeText,  CmdCreateAnnotLine,
-    CmdCreateAnnotPolyLine,      CmdCreateAnnotSquare,    CmdCreateAnnotCircle,    CmdCreateAnnotPolygon,
-    CmdCreateAnnotInk,           CmdCreateAnnotStamp,     CmdCreateAnnotCaret,     CmdCreateAnnotFileAttachment,
+    CmdAnnotationHighlightBrush,
+    CmdCreateAnnotHighlight,
+    CmdCreateAnnotUnderline,
+    CmdCreateAnnotSquiggly,
+    CmdCreateAnnotStrikeOut,
+    CmdCreateAnnotText,
+    CmdCreateAnnotFreeText,
+    CmdCreateAnnotLine,
+    CmdCreateAnnotPolyLine,
+    CmdCreateAnnotSquare,
+    CmdCreateAnnotCircle,
+    CmdCreateAnnotPolygon,
+    CmdCreateAnnotInk,
+    CmdCreateAnnotStamp,
+    CmdCreateAnnotCaret,
+    CmdCreateAnnotFileAttachment,
+    CmdNotePen,
 };
 
 static bool IsAnnotColorCmd(int cmdId) {
@@ -2234,6 +2254,13 @@ static ILayout* MakeInkThicknessPanel(MainWindow* win, Color current, int thickn
     return vbox;
 }
 
+static void OnNotePenWidth(MainWindow*, int width) {
+    if (gSettings) {
+        gSettings->annotations.notePenWidth = width;
+        ScheduleSaveSettings();
+    }
+}
+
 static void BuildAnnotColorsHoverMenu(MainWindow* win, ToolbarHoverBuildEvent* ev) {
     ToolbarVirt* tb = win ? win->toolbarVirt : nullptr;
     ParsedColor* setting = AnnotPresetColorSetting(ev->cmdId);
@@ -2242,11 +2269,16 @@ static void BuildAnnotColorsHoverMenu(MainWindow* win, ToolbarHoverBuildEvent* e
     }
     Color current = AnnotColorForCmd(ev->cmdId);
     EnsureAnnotPresetColor(ev->cmdId, current);
-    // ink is the one annotation whose width is a choice too
+    // ink and the notes pen are the ones whose width is a choice too
     InkThicknessSlider* slider = nullptr;
-    ILayout* extra = (ev->cmdId == CmdCreateAnnotInk)
-                         ? MakeInkThicknessPanel(win, current, -1, {}, Tr("Thickness"), kInkThicknessMin, &slider)
-                         : nullptr;
+    ILayout* extra = nullptr;
+    if (ev->cmdId == CmdCreateAnnotInk) {
+        extra = MakeInkThicknessPanel(win, current, -1, {}, Tr("Thickness"), kInkThicknessMin, &slider);
+    } else if (ev->cmdId == CmdNotePen) {
+        int width = gSettings->annotations.notePenWidth;
+        extra = MakeInkThicknessPanel(win, current, width, MkFunc1(OnNotePenWidth, win), Tr("Thickness"),
+                                      kInkThicknessMin, &slider);
+    }
     // a note's color fills its icon, behind the note
     Str label = (ev->cmdId == CmdCreateAnnotText) ? Tr("Background Color") : Tr("Color");
     // the button still has its tooltip; it's taken once the drop-down is up
@@ -2679,7 +2711,8 @@ static void BuildToolbarLayout(MainWindow* win) {
         box->AddChild(w);
     }
 
-    auto* annotationBox = new HBox();
+    // wraps onto more rows when the window is too narrow for all the buttons
+    auto* annotationBox = new Wrap();
     annotationBox->alignMain = MainAxisAlign::MainCenter;
     annotationBox->alignCross = CrossAxisAlign::CrossCenter;
     annotationBox->rtl = box->rtl;
@@ -2891,7 +2924,7 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
     int rowDx = std::max(dx - DpiScale(8), 1);
     int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
     if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
-        dy += tb->rowDy;
+        dy += std::max(tb->annotationRow->MinIntrinsicHeight(rowDx), tb->rowDy);
     }
     return dy;
 }

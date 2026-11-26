@@ -43,7 +43,17 @@ bool AnnotationPlacementOnSetCursor(MainWindow*);
 bool AnnotationPlacementOnKeyDown(MainWindow*, WPARAM);
 bool AnnotationPlacementOnKeyDown(MainWindow*, int vkey);
 bool AnnotationPlacementEraseAt(MainWindow*, Point);
+bool IsPlacingEraser(MainWindow*);
+void AnnotationPlacementEraseDown(MainWindow*, Point);
+void AnnotationPlacementEraseMove(MainWindow*, Point);
+void AnnotationPlacementEraseEnd(MainWindow*);
 void AnnotationPlacementOnSelectionStop(MainWindow*);
+bool PlacementAllowsButton(MainWindow*, int cmdId);
+bool PlacementKeepsOnUndo(MainWindow*);
+
+// implemented by each app
+void PlacementDropInkGhosts(MainWindow*);
+void InkPlacementArgs(int cmdId, AnnotCreateArgs&);
 
 void PaintAnnotationPlacement(MainWindow*, HDC, DisplayModel*);
 void PaintAnnotationPlacement(MainWindow*, gpui::PaintCtx*, DisplayModel*);

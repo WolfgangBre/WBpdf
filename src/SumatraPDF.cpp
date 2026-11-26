@@ -10519,6 +10519,36 @@ static void SetTabAnnotsView(MainWindow* win, WindowTab* tab, AnnotsView view) {
     MainWindowRerender(win);
 }
 
+// A finished stroke becomes an ink annotation. Only its page is rendered again,
+// and the pen stays on
+static void CommitInkStroke(MainWindow* win, WindowTab* tab, int cmdId) {
+    DisplayModel* dm = tab ? tab->AsFixed() : nullptr;
+    EngineBase* engine = dm ? dm->GetEngine() : nullptr;
+    if (!engine || !EngineSupportsAnnotations(engine)) {
+        return;
+    }
+    AnnotCreateArgs args;
+    InkPlacementArgs(cmdId, args);
+    Point pt;
+    int pageNo = -1;
+    PointF ptOnPage;
+    PointF lineEndOnPage;
+    if (!AnnotationPlacementFillCreate(win, AnnotationType::Ink, pt, pageNo, ptOnPage, lineEndOnPage, args)) {
+        return;
+    }
+    // a render of the page holds the document: stop it rather than wait
+    gRenderCache->Invalidate(dm, pageNo, engine->PageMediabox(pageNo));
+    if (!EngineMupdfCreateAnnotation(engine, pageNo, ptOnPage, &args)) {
+        return;
+    }
+    if (GetCommandBoolArg(FindCustomCommand(cmdId), kCmdArgOpenEdit, false)) {
+        EnablePdfAnnotationsToolbar(win);
+    }
+    RefreshAnnotationLists(tab);
+    RerenderTabPage(tab, pageNo);
+    ToolbarUpdateStateForWindow(win, true);
+}
+
 static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     int cmdId = LOWORD(wp);
     int invokedCmdId = cmdId;
@@ -10540,6 +10570,9 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
     if (!IsMainWindowValidAndNotClosing(win)) {
         return DefWindowProc(hwnd, msg, wp, lp);
     }
+
+    // a command given mid-drag (save, undo...) finds the eraser's work done
+    AnnotationPlacementEraseEnd(win);
 
     WindowTab* tab = win->CurrentTab();
 
@@ -11341,6 +11374,17 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             ApplyRedactionsInTab(tab);
             break;
         }
+
+        case CmdAddNotesMargin:
+        case CmdAddNotesMarginPage: {
+            MarginPages pages = cmdId == CmdAddNotesMargin ? MarginPages::All : MarginPages::Current;
+            AddNotesMarginInTab(tab, pages, GetCommandIntArg(cmd, kCmdArgN, 0));
+            break;
+        }
+
+        case CmdRemoveNotesMargin:
+            RemoveNotesMarginInTab(tab);
+            break;
 
         case CmdShowSignatures:
             if (win) {
@@ -12537,6 +12581,10 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
         case CmdCreateAnnotRedact:
             [[fallthrough]];
         case CmdCreateAnnotFileAttachment: {
+            if (cmdId == CmdCreateAnnotInk && isAnnotationPlacementCommit) {
+                CommitInkStroke(win, tab, invokedCmdId);
+                return 0;
+            }
             if (cmdId == CmdCreateAnnotRedact && !isAnnotationPlacementCommit) {
                 if (win && tab) {
                     AnnotCreateArgs selArgs{annotType};
@@ -12589,6 +12637,19 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             }
             lastCreatedAnnot = EngineMupdfCreateAnnotation(engine, pageNoUnderCursor, ptOnPage, &args);
         } break;
+
+        // unlike Ink, it never draws a default stroke where a menu was opened
+        case CmdNotePen:
+            if (isAnnotationPlacementCommit) {
+                CommitInkStroke(win, tab, invokedCmdId);
+            } else {
+                StartAnnotationPlacement(win, invokedCmdId);
+            }
+            return 0;
+
+        case CmdInkEraser:
+            StartAnnotationPlacement(win, invokedCmdId);
+            return 0;
 
         case CmdInsertTextSnippet: {
             // a free text box with the snippet's text, at the context menu

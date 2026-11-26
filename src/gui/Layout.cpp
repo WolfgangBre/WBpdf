@@ -1692,9 +1692,13 @@ void Wrap::SetBounds(Rect bounds) {
     int y = bounds.y;
     for (int ri = 0; ri < len(rows); ri++) {
         auto& row = rows[ri];
-        int x = bounds.x;
+        int indent = 0;
+        if (alignMain == MainAxisAlign::MainCenter) {
+            indent = std::max((bounds.dx - row.width) / 2, 0);
+        }
+        int x = bounds.x + indent;
         if (rtl) {
-            x = bounds.x + bounds.dx;
+            x = bounds.x + bounds.dx - indent;
         }
         for (int i = row.start; i < row.start + row.count; i++) {
             auto& v = children[i];

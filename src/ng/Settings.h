@@ -860,6 +860,10 @@ struct Annotations {
     Str inkColors;
     // width of the stroke of new ink annotations, in points
     int inkBorderWidth;
+    // color the notes pen draws in, as #aarrggbb
+    ParsedColor notePenColor;
+    // width of the stroke of the notes pen, in points
+    int notePenWidth;
     // color of newly created stamp annotations. If not set, the PDF
     // engine's default (red) is used
     ParsedColor stampColor;

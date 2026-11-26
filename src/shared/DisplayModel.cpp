@@ -768,6 +768,14 @@ void DisplayModel::SyncWithEngineLayout() {
     cb->PagesRenumbered(this);
 }
 
+// Page sizes changed, but not their number: measure and lay out again at ss,
+// which the caller took before the change
+void DisplayModel::ReloadPageBoxes(const ScrollState& ss) {
+    BuildPagesInfo();
+    Relayout(zoomVirtual, rotation);
+    SetScrollState(ss);
+}
+
 void EnsureFullLayout(DisplayModel* dm) {
     if (!dm || !dm->GetEngine()) {
         return;

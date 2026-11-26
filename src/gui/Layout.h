@@ -286,6 +286,8 @@ struct Overlay : ILayout {
 struct Wrap : ILayout {
     Vec<boxElementInfo> children;
     CrossAxisAlign alignCross = CrossAxisAlign::CrossStart;
+    // MainStart or MainCenter, applied to each row
+    MainAxisAlign alignMain = MainAxisAlign::MainStart;
     bool rtl = false;
     int colGap = 0;
     int rowGap = 0;

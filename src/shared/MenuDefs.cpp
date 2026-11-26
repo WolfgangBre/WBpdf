@@ -1179,6 +1179,20 @@ MenuDef menuDefDocumentOperations[] = {
         TrN("Add Page Numbers..."),
         CmdPdfAddPageNumbers,
     },
+#if !defined(SUMATRA_NG)
+    {
+        TrN("Add Notes Margin"),
+        CmdAddNotesMargin,
+    },
+    {
+        TrN("Add Notes Margin To Current Page"),
+        CmdAddNotesMarginPage,
+    },
+    {
+        TrN("Remove Notes Margin"),
+        CmdRemoveNotesMargin,
+    },
+#endif
     {
         TrN("Insert Image..."),
         CmdInsertImage,

@@ -74,6 +74,7 @@
 #include "SelectTextKeyboard.h"
 #include "KeyboardHelp.h"
 #include "SelectionToolbar.h"
+#include "SignatureUICommon.h"
 #include "AnnotEditToolbar.h"
 #include "AnnotFilterToolbar.h"
 #include "Screenshot.h"
@@ -3058,6 +3059,25 @@ void DeleteCachedFiles(MainWindow* win) {
     ShowTemporaryNotification(win, msg, kNotif5SecsTimeOut);
 }
 
+// A page's size changed: lay out again and drop the tiles of the old size.
+// ss and oldOrigin (of page ss.page) were taken before the change
+static void ApplyPageBoxChange(WindowTab* tab, ScrollState ss, PointF oldOrigin) {
+    DisplayModel* dm = tab->AsFixed();
+    // a page that grew on the left or top moved its content: follow it
+    PointF origin = EngineMupdfPageOrigin(dm->GetEngine(), ss.page);
+    if (ss.x != -1) {
+        ss.x += origin.x - oldOrigin.x;
+    }
+    if (ss.y != -1) {
+        ss.y += origin.y - oldOrigin.y;
+    }
+    if (gRenderCache) {
+        gRenderCache->CancelRenderingBlocking(dm);
+        gRenderCache->FreeForDisplayModel(dm);
+    }
+    dm->ReloadPageBoxes(ss);
+}
+
 void UndoRedoInTab(WindowTab* tab, bool redo) {
     if (!tab) {
         return;
@@ -3079,15 +3099,33 @@ void UndoRedoInTab(WindowTab* tab, bool redo) {
     }
 
     // an in-flight placement or drag would write to what we are about to undo
-    CancelAnnotationPlacement(win);
+    if (!PlacementKeepsOnUndo(win)) {
+        CancelAnnotationPlacement(win);
+    }
+    PlacementDropInkGhosts(win);
     CancelDrag(win);
     SetSelectedAnnotation(tab, nullptr);
     if (gRenderCache) {
         gRenderCache->AbortRendering(dm);
     }
 
+    // the step may add or remove a notes margin, changing page sizes
+    int boxGen = EngineMupdfPageBoxGen(engine);
+    ScrollState ss = dm->GetScrollState();
+    PointF origin;
+    if (boxGen > 0) {
+        origin = EngineMupdfPageOrigin(engine, ss.page);
+        AbortFinding(win, true);
+        if (gRenderCache) {
+            gRenderCache->CancelRenderingBlocking(dm);
+        }
+    }
+
     Vec<Annotation*> removed;
     bool ok = EngineUndoRedo(engine, dir, removed);
+    if (EngineMupdfPageBoxGen(engine) != boxGen) {
+        ApplyPageBoxChange(tab, ss, origin);
+    }
     for (Annotation* a : removed) {
         DetachAnnotationFromUI(a);
         DeleteAnnotation(a);
@@ -3330,6 +3368,144 @@ void ApplyRedactionsInTab(WindowTab* tab) {
     }
     MainWindowRerender(win);
     ShowTemporaryNotification(win, Tr("Redactions applied."), kNotif5SecsTimeOut);
+}
+
+//--- page margins for taking notes
+
+// width of a margin, in percent of the page's
+constexpr int kNotesMarginDefaultPercent = 50;
+constexpr int kNotesMarginMinPercent = 10;
+constexpr int kNotesMarginMaxPercent = 200;
+
+// the side of the page that shows on the right of the screen
+static PageSide ScreenRightSide(DisplayModel* dm, int pageNo) {
+    PageSide side = PageSide::Right;
+    PageSide opposite = PageSide::Left;
+    switch (dm->PageRotation(pageNo)) {
+        case 90:
+            side = PageSide::Top;
+            opposite = PageSide::Bottom;
+            break;
+        case 180:
+            side = PageSide::Left;
+            opposite = PageSide::Right;
+            break;
+        case 270:
+            side = PageSide::Bottom;
+            opposite = PageSide::Top;
+            break;
+    }
+    return dm->GetMirror() ? opposite : side;
+}
+
+// the tab's document, if its pages can be edited
+static DisplayModel* NotesMarginTarget(WindowTab* tab) {
+    DisplayModel* dm = tab && tab->win ? tab->AsFixed() : nullptr;
+    EngineBase* engine = dm ? dm->GetEngine() : nullptr;
+    return engine && EngineSupportsAnnotations(engine) ? dm : nullptr;
+}
+
+// Before pages change size: finish or drop whatever holds page coordinates, and
+// stop renders and searches, which read page sizes
+static void PreparePageBoxChange(WindowTab* tab) {
+    MainWindow* win = tab->win;
+    EndFreeTextInPlaceEdit(true);
+    CommitFormFieldEdit(true);
+    CancelAnnotationPlacement(win);
+    // their page coordinates may be about to move
+    PlacementDropInkGhosts(win);
+    CancelDrag(win);
+    SetSelectedAnnotation(tab, nullptr);
+    DeleteOldSelectionInfo(win, true);
+    AbortFinding(win, true);
+    if (gRenderCache) {
+        gRenderCache->CancelRenderingBlocking(tab->AsFixed());
+    }
+}
+
+static void FinishPageBoxChange(WindowTab* tab, ScrollState ss, PointF oldOrigin) {
+    ApplyPageBoxChange(tab, ss, oldOrigin);
+    RefreshAnnotationLists(tab);
+    NotifyAnnotationsChanged(tab);
+    ToolbarUpdateStateForWindow(tab->win, true);
+    MainWindowRerender(tab->win, true);
+}
+
+// percent 0 means the default width. The margin goes on the right of the screen
+void AddNotesMarginInTab(WindowTab* tab, MarginPages pages, int percent) {
+    DisplayModel* dm = NotesMarginTarget(tab);
+    if (!dm) {
+        return;
+    }
+    MainWindow* win = tab->win;
+    EngineBase* engine = dm->GetEngine();
+    if (percent <= 0) {
+        percent = kNotesMarginDefaultPercent;
+    }
+    percent = ClampI(percent, kNotesMarginMinPercent, kNotesMarginMaxPercent);
+    int current = dm->CurrentPageNo();
+    int first = pages == MarginPages::Current ? current : 1;
+    int last = pages == MarginPages::Current ? current : dm->PageCount();
+
+    // trimming would cut the blank margin off again
+    bool wasTrimmed = dm->GetTrimEmptyMargins() || !dm->GetUserCrop().IsEmpty();
+    if (wasTrimmed) {
+        dm->SetTrimEmptyMargins(false);
+        ShowWholePages(win);
+    }
+
+    PreparePageBoxChange(tab);
+    ScrollState ss = dm->GetScrollState();
+    PointF origin = EngineMupdfPageOrigin(engine, ss.page);
+    PageSide side = ScreenRightSide(dm, current);
+    bool reveals = false;
+    if (!EngineMupdfSetPageMargin(engine, first, last, side, (float)percent / 100.f, &reveals)) {
+        ShowTemporaryNotification(win, Tr("The notes margin is already there"), kNotif5SecsTimeOut);
+        MainWindowRerender(win);
+        return;
+    }
+    FinishPageBoxChange(tab, ss, origin);
+
+    str::Builder msg;
+    msg.Append(Tr("Notes margin added."));
+    if (wasTrimmed) {
+        msg.Append(StrL("\n"));
+        msg.Append(Tr("Margin trimming was turned off."));
+    }
+    if (reveals) {
+        msg.Append(StrL("\n"));
+        msg.Append(Tr("The margin shows content that was cropped away."));
+    }
+    if (TabHasSignatures(tab)) {
+        msg.Append(StrL("\n"));
+        msg.Append(Tr("This document is signed: viewers will report the change."));
+    }
+    ShowTemporaryNotification(win, ToStrTemp(msg), kNotif5SecsTimeOut);
+}
+
+// from every page
+void RemoveNotesMarginInTab(WindowTab* tab) {
+    DisplayModel* dm = NotesMarginTarget(tab);
+    if (!dm) {
+        return;
+    }
+    MainWindow* win = tab->win;
+    EngineBase* engine = dm->GetEngine();
+    PreparePageBoxChange(tab);
+    ScrollState ss = dm->GetScrollState();
+    PointF origin = EngineMupdfPageOrigin(engine, ss.page);
+    int hidden = 0;
+    if (!EngineMupdfRemovePageMargin(engine, 1, dm->PageCount(), &hidden)) {
+        ShowTemporaryNotification(win, Tr("No notes margin to remove"), kNotif5SecsTimeOut);
+        MainWindowRerender(win);
+        return;
+    }
+    FinishPageBoxChange(tab, ss, origin);
+    TempStr msg =
+        hidden > 0
+            ? fmt(Tr("Notes margin removed. %d annotations are now off the page; Undo brings them back.").s, hidden)
+            : fmt("%s", Tr("Notes margin removed."));
+    ShowTemporaryNotification(win, msg, kNotif5SecsTimeOut);
 }
 
 // the values of the Scrollbars setting, in ScrollbarMode order

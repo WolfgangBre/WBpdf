@@ -204,6 +204,12 @@ void CancelDrag(MainWindow* win);
 Annotation* MakeAnnotationsFromSelection(WindowTab* tab, AnnotCreateArgs* args);
 void RemoveDeletedFilesFromHistory(MainWindow* win);
 void ApplyRedactionsInTab(WindowTab* tab);
+enum class MarginPages {
+    All,
+    Current
+};
+void AddNotesMarginInTab(WindowTab* tab, MarginPages, int percent);
+void RemoveNotesMarginInTab(WindowTab* tab);
 
 void SendMyselfDDE(Str cmdA, HWND targetHwnd);
 bool IsSimpleOpenCase(const Flags& i, bool isFirstWin);

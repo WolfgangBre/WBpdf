@@ -414,6 +414,11 @@ const CommandInfo gCommands[] = {
     {CmdImagesToPdf, "CmdImagesToPdf\0", StrL("Make PDF From Images...")},
     {CmdExportAnnotations, "CmdExportAnnotations\0", StrL("Export Annotations...")},
     {CmdLocateFile, "CmdLocateFile\0", StrL("Locate File...")},
+    {CmdAddNotesMargin, "CmdAddNotesMargin\0", StrL("Add Notes Margin")},
+    {CmdAddNotesMarginPage, "CmdAddNotesMarginPage\0", StrL("Add Notes Margin To Current Page")},
+    {CmdRemoveNotesMargin, "CmdRemoveNotesMargin\0", StrL("Remove Notes Margin")},
+    {CmdNotePen, "CmdNotePen\0", StrL("Notes Pen")},
+    {CmdInkEraser, "CmdInkEraser\0", StrL("Ink Eraser")},
 };
 const int gCommandsCount = dimofi(gCommands);
 
@@ -556,6 +561,10 @@ static const ArgSpec argSpecs[] = {
     {CmdStripGroupAddTab, kCmdArgN, CommandArg::Type::Int}, // default
     // without a color it moves to the next one, e.g. [CmdStripGroupColor #1a73e8]
     {CmdStripGroupColor, kCmdArgColor, CommandArg::Type::Color}, // default
+
+    // the margin's width in percent of the page's, e.g. [CmdAddNotesMargin 40]
+    {CmdAddNotesMargin, kCmdArgN, CommandArg::Type::Int},     // default
+    {CmdAddNotesMarginPage, kCmdArgN, CommandArg::Type::Int}, // default
 
     {CmdNone, StrL(""), CommandArg::Type::None}, // sentinel
 };

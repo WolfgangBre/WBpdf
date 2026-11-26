@@ -1057,6 +1057,8 @@ const annotations: Field[] = [
       "the alpha is the stroke's opacity. The color ink currently draws in is added when it is missing",
   ).ver("3.7"),
   field("InkBorderWidth", Int, 16, "width of the stroke of new ink annotations, in points").ver("3.7"),
+  field("NotePenColor", Color, rgba(0x1a, 0x3c, 0x8c, 0xff), "color the notes pen draws in, as #aarrggbb").ver("3.7"),
+  field("NotePenWidth", Int, 2, "width of the stroke of the notes pen, in points").ver("3.7"),
   field(
     "StampColor",
     Color,

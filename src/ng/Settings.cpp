@@ -432,6 +432,8 @@ static const FieldInfo gAnnotationsFields[] = {
     {offsetof(Annotations, inkColors), SettingType::String,
      (intptr_t)"#66ffff00 #668bf05d #6699defa #66f199d2 #66e24745"},
     {offsetof(Annotations, inkBorderWidth), SettingType::Int, 16},
+    {offsetof(Annotations, notePenColor), SettingType::Color, (intptr_t)"#ff1a3c8c"},
+    {offsetof(Annotations, notePenWidth), SettingType::Int, 2},
     {offsetof(Annotations, stampColor), SettingType::Color, (intptr_t)""},
     {offsetof(Annotations, caretColor), SettingType::Color, (intptr_t)""},
     {offsetof(Annotations, fileAttachmentColor), SettingType::Color, (intptr_t)""},
@@ -447,8 +449,8 @@ static const StructInfo gAnnotationsInfo = {
     gAnnotationsFields,
     "HighlightColor\0UnderlineColor\0SquigglyColor\0StrikeOutColor\0FreeTextColor\0FreeTextBackgroundColor\0FreeTextOpa"
     "city\0FreeTextSize\0FreeTextBorderWidth\0FreeTextAlignment\0PresetColors\0TextIconColor\0LineColor\0PolyLineColor"
-    "\0SquareColor\0CircleColor\0PolygonColor\0InkColor\0InkColors\0InkBorderWidth\0StampColor\0CaretColor\0FileAttachm"
-    "entColor\0TextIconType\0DefaultAuthor\0SignatureImage\0PopupFontSize",
+    "\0SquareColor\0CircleColor\0PolygonColor\0InkColor\0InkColors\0InkBorderWidth\0NotePenColor\0NotePenWidth\0StampCo"
+    "lor\0CaretColor\0FileAttachmentColor\0TextIconType\0DefaultAuthor\0SignatureImage\0PopupFontSize",
     "color of newly created highlight annotations. Use an #aarrggbb value to set default opacity (00 = transparent, FF "
     "= opaque); #rrggbb is fully opaque\0color of newly created underline annotations. #aarrggbb sets default opacity "
     "the same way as HighlightColor\0color of newly created squiggly underline annotations. #aarrggbb sets default "
@@ -468,17 +470,18 @@ static const StructInfo gAnnotationsInfo = {
     "newly created ink annotations, as #aarrggbb: the alpha is how translucent the stroke is (00 = transparent, FF = "
     "opaque), so the color is exactly what ends up on the page\0colors offered by the ink button's drop-down, "
     "separated by space. Use #aarrggbb values: the alpha is the stroke's opacity. The color ink currently draws in is "
-    "added when it is missing\0width of the stroke of new ink annotations, in points\0color of newly created stamp "
-    "annotations. If not set, the PDF engine's default (red) is used\0color of newly created caret annotations. If not "
-    "set, the PDF engine's default (red) is used\0color of newly created file attachment annotations. If not set, the "
-    "PDF engine's default (red) is used\0icon shown for text (sticky note) annotations: comment, help, insert, key, "
-    "new paragraph, note or paragraph. If not set, note is used\0author recorded on newly created annotations. If not "
-    "set, the Windows user name is used; set it to (none) to leave the author out entirely\0image (e.g. a transparent "
-    ".png of your signature) that Sign With Image stamps on the page. If not set, or the file is missing, Sign With "
-    "Image asks for an image\0font size of the card that shows an annotation's text when it is clicked, in pixels; 0 "
-    "uses UIFontSize. Not scaled by the display scaling",
+    "added when it is missing\0width of the stroke of new ink annotations, in points\0color the notes pen draws in, as "
+    "#aarrggbb\0width of the stroke of the notes pen, in points\0color of newly created stamp annotations. If not set, "
+    "the PDF engine's default (red) is used\0color of newly created caret annotations. If not set, the PDF engine's "
+    "default (red) is used\0color of newly created file attachment annotations. If not set, the PDF engine's default "
+    "(red) is used\0icon shown for text (sticky note) annotations: comment, help, insert, key, new paragraph, note or "
+    "paragraph. If not set, note is used\0author recorded on newly created annotations. If not set, the Windows user "
+    "name is used; set it to (none) to leave the author out entirely\0image (e.g. a transparent .png of your "
+    "signature) that Sign With Image stamps on the page. If not set, or the file is missing, Sign With Image asks for "
+    "an image\0font size of the card that shows an annotation's text when it is clicked, in pixels; 0 uses UIFontSize. "
+    "Not scaled by the display scaling",
     false};
-static_assert(dimof(gAnnotationsFields) == 27);
+static_assert(dimof(gAnnotationsFields) == 29);
 
 static const FieldInfo gExternalViewerFields[] = {
     {offsetof(ExternalViewer, commandLine), SettingType::String, 0},
