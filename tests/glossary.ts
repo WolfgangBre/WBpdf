@@ -1,16 +1,18 @@
 // Definitions: the reader marks a term and the area that defines it, and every
 // mention of the term then shows that area. Checks words (any font and case,
 // plural, across lines) and symbols (same glyphs and layout only), undo, saving,
-// the popup and removal.
+// the popup, the dictionary window and removal.
 
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ControlClient, ControlCommand } from "./control.ts";
 import { assemblePdf, cmdId, runStandalone, tmpPath } from "./util.ts";
 import { killAndWait, launchControlled, sendCommandSync } from "./win-automation.ts";
-import { sleep } from "./winapi.ts";
+import { captureWindowToPng, moveWindow, postMessage, sleep, waitForTopWindow } from "./winapi.ts";
 
 const kPageHeight = 800;
+const kWindowClass = "SumatraPDFGlossary";
+const WM_CLOSE = 0x0010;
 
 // a line of text with its baseline at (x, y) in page coordinates
 function text(x: number, y: number, font: string, size: number, s: string): string {
@@ -121,14 +123,75 @@ async function wantMentions(client: ControlClient, step: string): Promise<void> 
   await want(client, `${step}: no mention`, 2, 500, 500, 0);
 }
 
-async function open(dir: string, pdf: string) {
+// polls the dictionary window until its state matches
+async function waitWindow(client: ControlClient, what: string, ok: (state: string) => boolean): Promise<string> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const state = await glossary(client, "window", [0, 0, 0]);
+    if (ok(state)) {
+      return state;
+    }
+    if (Date.now() > deadline) {
+      fail(`dictionary window, ${what}: ${state}`);
+    }
+    await sleep(50);
+  }
+}
+
+// all entries listed and what's visible rendered
+function listed(n: number): (state: string) => boolean {
+  return (state) => state.startsWith(`open=1 entries=${n} laidout=1 pending=0 `);
+}
+
+// the width the rows are laid out for
+function listWidth(state: string): number {
+  return +(/ dx=(\d+)/.exec(state)?.[1] ?? 0);
+}
+
+// the widest a definition is shown
+function defWidth(state: string): number {
+  return Math.max(...[...state.matchAll(/defdx=(\d+)/g)].map((m) => +m[1]!));
+}
+
+async function checkWindow(client: ControlClient, frame: number, pid: number, dir: string): Promise<void> {
+  await waitWindow(client, "before opening", (s) => s === "open=0");
+  await run(client, frame, "CmdShowDictionary");
+  const hwnd = await waitForTopWindow(pid, kWindowClass);
+  if (!hwnd) {
+    fail("no dictionary window");
+  }
+
+  moveWindow(hwnd, 0, 0, 420, 500);
+  const narrow = await waitWindow(client, "narrow", (s) => listed(2)(s) && listWidth(s) <= 420);
+  if (!narrow.includes("term=1 def=1 ")) {
+    fail(`wrong pages: ${narrow}`);
+  }
+  moveWindow(hwnd, 0, 0, 800, 600);
+  await waitWindow(client, "wider", (s) => listed(2)(s) && defWidth(s) > defWidth(narrow));
+  await sleep(300);
+  captureWindowToPng(hwnd, join(dir, "window.png"));
+
+  // it follows the document's definitions
+  await glossary(client, "select", [2, 95, 80, 80, 28]);
+  await run(client, frame, "CmdRemoveDefinition");
+  await waitWindow(client, "one removed", listed(1));
+  await run(client, frame, "CmdUndo");
+  await waitWindow(client, "removal undone", listed(2));
+
+  postMessage(hwnd, WM_CLOSE, 0, 0);
+  await waitWindow(client, "closed", (s) => s === "open=0");
+  await run(client, frame, "CmdShowDictionary");
+  await waitWindow(client, "reopened", listed(2));
+}
+
+async function open(dir: string, ...pdfs: string[]) {
   const appdata = join(dir, "appdata");
   mkdirSync(appdata, { recursive: true });
   writeFileSync(
     join(appdata, "SumatraPDF-settings.txt"),
     "UiLanguage = en\nRestoreSession = false\nShowStartPage = false\nCheckForUpdates = false\n",
   );
-  const app = await launchControlled(["-appdata", appdata, "-view", "continuous", "-zoom", "fit page", pdf]);
+  const app = await launchControlled(["-appdata", appdata, "-view", "continuous", "-zoom", "fit page", ...pdfs]);
   await app.client.waitForRenderIdle();
   await app.client.setNotificationsEnabled(false);
   return app;
@@ -194,6 +257,27 @@ export async function testit(): Promise<void> {
       await want(client, "the other definition stays", 2, 205, 195, 1);
       await run(client, frame, "CmdUndo");
       await want(client, "removal undone", 2, 115, 95, 1);
+
+      await checkWindow(client, frame, proc.pid, dir);
+    } finally {
+      client.close();
+      await killAndWait(proc);
+    }
+  }
+
+  // the window lists the definitions of the current tab
+  {
+    const other = join(dir, "other.pdf");
+    writeFileSync(other, makePdf(), "latin1");
+    const { proc, client, frame } = await open(dir, pdf, other);
+    try {
+      await run(client, frame, "CmdShowDictionary");
+      // the last file's tab is current and has no definitions
+      await waitWindow(client, "other file", listed(0));
+      sendCommandSync(frame, cmdId("CmdPrevTab"));
+      await waitWindow(client, "back to the file", listed(2));
+      sendCommandSync(frame, cmdId("CmdNextTab"));
+      await waitWindow(client, "other file again", listed(0));
     } finally {
       client.close();
       await killAndWait(proc);

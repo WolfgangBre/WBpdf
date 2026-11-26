@@ -246,6 +246,7 @@ class EngineMupdf : public EngineBase {
     int pageBoxGen = 0;
     // definitions read from the document, made on first use
     struct GlossaryCache* glossary = nullptr;
+    int glossaryGen = 0;
 
     // The whole file, once the document reads from memory (a small file at
     // load, a big one after its first change). Saving then never re-reads the

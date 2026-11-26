@@ -13015,6 +13015,8 @@ static void BuildWordStream(const Vec<PageGlyph>& glyphs, WordStream& s) {
 struct GlossaryEntry {
     // position in the document's array
     int index = 0;
+    int termPage = 0;
+    RectF termArea;
     int defPage = 0;
     RectF def;
     Vec<PageGlyph> term;
@@ -13030,6 +13032,7 @@ struct GlossaryCache {
 };
 
 static void GlossaryReset(EngineMupdf* e) {
+    e->glossaryGen++;
     if (!e->glossary) {
         return;
     }
@@ -13101,8 +13104,6 @@ static GlossaryCache* LoadGlossary(EngineMupdf* e) {
     }
     auto* cache = new GlossaryCache();
     auto* ctx = e->Ctx();
-    Vec<int> termPages;
-    Vec<RectF> termAreas;
     {
         ScopedRecursiveMutex docScope(&e->docLock);
         int n = 0;
@@ -13134,17 +13135,17 @@ static GlossaryCache* LoadGlossary(EngineMupdf* e) {
             }
             auto* entry = new GlossaryEntry();
             entry->index = i;
+            entry->termPage = termPage;
+            entry->termArea = term;
             entry->defPage = defPage;
             entry->def = def;
             VecAppend(cache->entries, entry);
-            VecAppend(termPages, termPage);
-            VecAppend(termAreas, term);
         }
     }
     // reading pages takes locks that come before docLock
     for (int i = 0; i < len(cache->entries); i++) {
         GlossaryEntry* entry = cache->entries[i];
-        ReadAreaGlyphs(e, termPages[i], termAreas[i], entry->term);
+        ReadAreaGlyphs(e, entry->termPage, entry->termArea, entry->term);
         if (len(entry->term) > 0) {
             ClassifyTerm(entry);
         }
@@ -13288,6 +13289,51 @@ bool EngineMupdfHasTextIn(EngineBase* engine, int pageNo, RectF area) {
     return len(glyphs) > 0;
 }
 
+// loading reads pages: callers on the UI thread don't wait behind a render
+static bool CanReadGlossary(EngineMupdf* e) {
+    if (e->glossary) {
+        return true;
+    }
+    if (!e->docLock.TryLock()) {
+        return false;
+    }
+    e->docLock.Unlock();
+    return true;
+}
+
+// in the order a reader meets the definitions
+static bool IsDefinedBefore(const GlossaryItem& a, const GlossaryItem& b) {
+    return a.defPage < b.defPage || (a.defPage == b.defPage && a.def.y < b.def.y);
+}
+
+// All definitions of the document. False if the engine is busy: try again later
+bool EngineMupdfGlossaryList(EngineBase* engine, Vec<GlossaryItem>& out) {
+    VecReset(out);
+    EngineMupdf* e = AsGlossaryEngine(engine, 1);
+    if (!e) {
+        return true;
+    }
+    if (!CanReadGlossary(e)) {
+        return false;
+    }
+    for (const GlossaryEntry* entry : LoadGlossary(e)->entries) {
+        GlossaryItem item{entry->termPage, entry->termArea, entry->defPage, entry->def};
+        VecAppend(out, item);
+        for (int i = len(out) - 1; i > 0 && IsDefinedBefore(out[i], out[i - 1]); i--) {
+            GlossaryItem tmp = out[i - 1];
+            out[i - 1] = out[i];
+            out[i] = tmp;
+        }
+    }
+    return true;
+}
+
+// changes whenever the definitions may have
+int EngineMupdfGlossaryGen(EngineBase* engine) {
+    EngineMupdf* e = AsEngineMupdf(engine);
+    return e ? e->glossaryGen : 0;
+}
+
 // The mention under pt that shows a definition. Where mentions overlap, the
 // longest term wins
 bool EngineMupdfGlossaryAt(EngineBase* engine, int pageNo, PointF pt, GlossaryMention* out) {
@@ -13296,12 +13342,9 @@ bool EngineMupdfGlossaryAt(EngineBase* engine, int pageNo, PointF pt, GlossaryMe
         return false;
     }
     *out = {};
-    // called on mouse moves: don't stall the UI behind a render
-    if (!e->glossary) {
-        if (!e->docLock.TryLock()) {
-            return false;
-        }
-        e->docLock.Unlock();
+    // called on mouse moves
+    if (!CanReadGlossary(e)) {
+        return false;
     }
     for (const GlossaryMention& m : PageMentions(e, LoadGlossary(e), pageNo)) {
         // a definition doesn't pop up over itself

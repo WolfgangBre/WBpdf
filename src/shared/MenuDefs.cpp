@@ -1212,6 +1212,10 @@ MenuDef menuDefDocumentOperations[] = {
         TrN("Remove Definition"),
         CmdRemoveDefinition,
     },
+    {
+        TrN("Show Dictionary"),
+        CmdShowDictionary,
+    },
 #endif
     {
         TrN("Insert Image..."),

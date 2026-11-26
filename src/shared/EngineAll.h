@@ -150,6 +150,14 @@ struct GlossaryMention {
 };
 bool EngineMupdfHasTextIn(EngineBase*, int pageNo, RectF area);
 bool EngineMupdfGlossaryAt(EngineBase*, int pageNo, PointF, GlossaryMention* out);
+struct GlossaryItem {
+    int termPage = 0;
+    RectF term;
+    int defPage = 0;
+    RectF def;
+};
+bool EngineMupdfGlossaryList(EngineBase*, Vec<GlossaryItem>& out);
+int EngineMupdfGlossaryGen(EngineBase*);
 bool EngineMupdfGlossaryAdd(EngineBase*, int termPage, RectF term, int defPage, RectF def);
 int EngineMupdfGlossaryRemove(EngineBase*, int pageNo, RectF area);
 // what is drawn on a notes margin, like the paper of a notebook. Saved in the PDF

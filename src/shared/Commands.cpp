@@ -424,6 +424,7 @@ const CommandInfo gCommands[] = {
     {CmdNotesMarginGrid, "CmdNotesMarginGrid\0", StrL("Notes Margin: Grid")},
     {CmdAddDefinition, "CmdAddDefinition\0", StrL("Add Definition")},
     {CmdRemoveDefinition, "CmdRemoveDefinition\0", StrL("Remove Definition")},
+    {CmdShowDictionary, "CmdShowDictionary\0", StrL("Show Dictionary")},
 };
 const int gCommandsCount = dimofi(gCommands);
 

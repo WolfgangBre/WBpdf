@@ -418,8 +418,9 @@ enum {
     CmdNotesMarginGrid = 612,
     CmdAddDefinition = 613,
     CmdRemoveDefinition = 614,
+    CmdShowDictionary = 615,
 
-    CmdLast = 614,
+    CmdLast = 615,
     CmdFirstCustom = CmdLast + 100,
 
     // aliases, at the end to not mess ordering

@@ -425,6 +425,7 @@ const commandsRaw = [
     "CmdNotesMarginGrid", "Notes Margin: Grid",
     "CmdAddDefinition", "Add Definition",
     "CmdRemoveDefinition", "Remove Definition",
+    "CmdShowDictionary", "Show Dictionary",
 ];
 
 // removed slots are dropped: nothing outside the generators should see them

@@ -123,6 +123,9 @@
     <ClInclude Include="..\src\FindWindow.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\GlossaryWindow.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\HexView.h">
       <Filter>src</Filter>
     </ClInclude>
@@ -873,6 +876,9 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\GlobalHotkeys.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\GlossaryWindow.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\GoToPageDialog.cpp">

@@ -99,6 +99,7 @@
 #include "SelectTextKeyboard.h"
 #include "Cli.h"
 #include "KeyboardHelp.h"
+#include "GlossaryWindow.h"
 #include "SelectionToolbar.h"
 #include "AnnotEditToolbar.h"
 #include "AnnotFilterToolbar.h"
@@ -11392,6 +11393,10 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
 
         case CmdRemoveDefinition:
             RemoveDefinitionInTab(tab);
+            break;
+
+        case CmdShowDictionary:
+            ShowGlossaryWindow(win);
             break;
 
         case CmdNotesMarginBlank:

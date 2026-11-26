@@ -358,6 +358,7 @@ static const i32 removeIfAnnotsNotSupported[] = {
     CmdNotesMarginGrid,
     CmdAddDefinition,
     CmdRemoveDefinition,
+    CmdShowDictionary,
     0,
 };
 
@@ -794,7 +795,7 @@ CommandVisibility GetCommandVisibility(int cmdId, const AppCommandCtx& ctx, Comm
     bool isNotesMarginCmd = cmdId == CmdAddNotesMargin || cmdId == CmdAddNotesMarginPage ||
                             cmdId == CmdRemoveNotesMargin || cmdId == CmdNotesMarginBlank ||
                             cmdId == CmdNotesMarginLines || cmdId == CmdNotesMarginGrid;
-    bool isDefinitionCmd = cmdId == CmdAddDefinition || cmdId == CmdRemoveDefinition;
+    bool isDefinitionCmd = cmdId == CmdAddDefinition || cmdId == CmdRemoveDefinition || cmdId == CmdShowDictionary;
 #if defined(SUMATRA_NG)
     // ng: notes margins, the notes pen, the eraser and definitions are not ported
     if (isNotesMarginCmd || isDefinitionCmd || cmdId == CmdNotePen || cmdId == CmdInkEraser) {

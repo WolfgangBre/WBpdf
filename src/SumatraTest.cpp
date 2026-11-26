@@ -54,6 +54,7 @@ extern "C" {
 #include "ChmFile.h"
 #include "RefHover.h"
 #include "Notifications.h"
+#include "GlossaryWindow.h"
 #include "SumatraTest.h"
 
 void EnsureTestSettings() {
@@ -1159,6 +1160,9 @@ TempStr RenderSelectionsResultTemp(int* exitCodeOut) {
 // area's top left corner; "show" pops it up there
 TempStr GlossaryResultTemp(Str action, int pageNo, RectF area, int* exitCodeOut) {
     *exitCodeOut = 0;
+    if (str::Eq(action, StrL("window"))) {
+        return GlossaryWindowStateTemp();
+    }
     MainWindow* win = len(gWindows) > 0 ? gWindows[0] : nullptr;
     DisplayModel* dm = win ? win->AsFixed() : nullptr;
     if (!dm || !dm->ValidPageNo(pageNo)) {

@@ -1414,6 +1414,7 @@
     <ClInclude Include="..\src\Canvas.h" />
     <ClInclude Include="..\src\DarkMode.h" />
     <ClInclude Include="..\src\FindWindow.h" />
+    <ClInclude Include="..\src\GlossaryWindow.h" />
     <ClInclude Include="..\src\HexView.h" />
     <ClInclude Include="..\src\ImageSaveCropResize.h" />
     <ClInclude Include="..\src\Installer.h" />
@@ -1694,6 +1695,7 @@
     <ClCompile Include="..\src\FormFields.cpp" />
     <ClCompile Include="..\src\GetPasswordDialog.cpp" />
     <ClCompile Include="..\src\GlobalHotkeys.cpp" />
+    <ClCompile Include="..\src\GlossaryWindow.cpp" />
     <ClCompile Include="..\src\GoToPageDialog.cpp" />
     <ClCompile Include="..\src\HexView.cpp" />
     <ClCompile Include="..\src\HomePage.cpp" />
