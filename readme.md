@@ -1,11 +1,25 @@
 # WBpdf
 
+A PDF reader for Windows, for taking notes and studying mathematical texts.
+
+**WBpdf is a modified version of [SumatraPDF](https://github.com/sumatrapdfreader/sumatrapdf)**,
+with changes made by Wolfgang Breytmann since November 2026. It is not the
+official version and is not endorsed by its authors. Problems with WBpdf should be
+reported in this repository, not in the original project.
+
+If the owners of the original project ask for it, this repository will be deleted.
+
+---
+
 Lector de PDF para tomar notas y estudiar textos matemáticos en Windows.
 
 **WBpdf es una versión modificada de [SumatraPDF](https://github.com/sumatrapdfreader/sumatrapdf)**,
 con cambios hechos por Wolfgang Breytmann desde noviembre de 2026. No es la
 versión oficial ni está respaldada por sus autores. Los problemas de WBpdf deben
 informarse en este repositorio, no en el proyecto original.
+
+Si los propietarios del proyecto original lo solicitan, este repositorio se
+borrará.
 
 ## Funciones añadidas
 
