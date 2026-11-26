@@ -760,6 +760,8 @@ enum class ControlCmd : u16 {
     TestTabGroups = 178,
     // the AI chat session combo of the first window (AIChatSessionsTestTemp)
     TestAIChatSessions = 179,
+    // [action, pageNo, x, y, dx, dy]: see GlossaryResultTemp()
+    TestGlossary = 180,
 };
 
 static_assert((u16)ControlCmd::Quit == (u16)ControlFrameCmd::Quit);
@@ -900,6 +902,19 @@ static void ExecuteControlRequest(ControlRequest* req) {
             IntArg(req, 2, n);
             int exitCode = 0;
             Str res = MergePdfResultTemp(action, arg, n, &exitCode);
+            AppendTestResult(req, exitCode, res);
+            break;
+        }
+
+        case ControlCmd::TestGlossary: {
+            Str action = StringArg(req, 0);
+            i32 v[5] = {};
+            for (int i = 0; i < dimofi(v); i++) {
+                IntArg(req, i + 1, v[i]);
+            }
+            RectF area((float)v[1], (float)v[2], (float)v[3], (float)v[4]);
+            int exitCode = 0;
+            Str res = GlossaryResultTemp(action, v[0], area, &exitCode);
             AppendTestResult(req, exitCode, res);
             break;
         }

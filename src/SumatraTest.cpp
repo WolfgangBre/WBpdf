@@ -1155,6 +1155,38 @@ TempStr RenderSelectionsResultTemp(int* exitCodeOut) {
 // Citation hover popup state. action "show" first opens the popup for the link
 // at canvas point (x, y), as hovering does: a test's cursor can't hold a hover.
 // Used by tests/issue-6252.ts.
+// "select" selects area of a page; "at" reports the definition shown at the
+// area's top left corner; "show" pops it up there
+TempStr GlossaryResultTemp(Str action, int pageNo, RectF area, int* exitCodeOut) {
+    *exitCodeOut = 0;
+    MainWindow* win = len(gWindows) > 0 ? gWindows[0] : nullptr;
+    DisplayModel* dm = win ? win->AsFixed() : nullptr;
+    if (!dm || !dm->ValidPageNo(pageNo)) {
+        *exitCodeOut = 2;
+        return fmt("ERROR no-page %d", pageNo);
+    }
+    if (str::Eq(action, StrL("select"))) {
+        DeleteOldSelectionInfo(win, true);
+        auto* sel = new Vec<SelectionOnPage>();
+        VecAppend(*sel, SelectionOnPage(pageNo, &area));
+        win->CurrentTab()->selectionOnPage = sel;
+        win->showSelection = true;
+        return fmt("OK selected");
+    }
+    PointF pt(area.x, area.y);
+    if (str::Eq(action, StrL("show"))) {
+        Point at = dm->CvtToScreen(pageNo, pt);
+        if (!RefHoverScheduleDefinition(win->refHover, win->hwndCanvas, win->ctrl, win->linkHandler, dm, at.x, at.y)) {
+            *exitCodeOut = 1;
+            return fmt("ERROR no-definition");
+        }
+        return fmt("OK scheduled");
+    }
+    GlossaryMention m;
+    bool found = EngineMupdfGlossaryAt(dm->GetEngine(), pageNo, pt, &m);
+    return fmt("OK def=%d", found ? m.defPage : 0);
+}
+
 TempStr RefHoverResultTemp(Str action, int x, int y, int* exitCodeOut) {
     if (exitCodeOut) {
         *exitCodeOut = 0;

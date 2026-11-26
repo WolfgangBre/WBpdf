@@ -1214,6 +1214,10 @@ static void OnMouseMove(MainWindow* win, int x, int y, WPARAM key) {
                 HideAnnotationHoverOverlay(win);
             }
 
+            if (RefHoverScheduleDefinition(win->refHover, win->hwndCanvas, win->ctrl, win->linkHandler, dm, x, y)) {
+                TrackMouseLeave(win->hwndCanvas);
+                break;
+            }
             RefHoverOnCanvasMouseMove(win->refHover, win->hwndCanvas, win->ctrl, win->linkHandler, dm, x, y, el,
                                       srcPageNo, hoverDelayMs);
             break;

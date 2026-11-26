@@ -3947,7 +3947,10 @@ static void FreePageInfo(fz_context* ctx, FzPageInfo* pi) {
     pi->elementsNeedRebuilding = true;
 }
 
+static void GlossaryReset(EngineMupdf* e);
+
 EngineMupdf::~EngineMupdf() {
+    GlossaryReset(this);
     FreeProps(epubSidecarProps);
     str::Free(layerStatesAtLoad);
     str::Free(layerStates);
@@ -12327,6 +12330,8 @@ static void ReloadPageBoxes(EngineMupdf* e) {
 // one for an annotation that came back. Bring our wrappers in line and drop
 // every cached rendering of the page.
 static void SyncPagesAfterUndoRedo(EngineMupdf* e, Vec<Annotation*>& removedOut) {
+    // the definitions, or the pages they were read from, may have changed
+    GlossaryReset(e);
     auto* ctx = e->Ctx();
     ScopedRecursiveMutex pagesScope(&e->pagesLock);
     ScopedMutex renderScope(&e->renderLock);
@@ -12802,6 +12807,602 @@ bool EngineMupdfSetMarginRuling(EngineBase* engine, int firstPage, int lastPage,
                          [&](fz_context* ctx, pdf_document* doc, pdf_obj* page) {
                              return SetPageRuling(ctx, doc, page, style, turn, marginPagesOut);
                          });
+}
+
+//--- glossary: definitions the reader marked, shown when a mention is hovered
+//
+// The PDF's catalog keeps where each term and its definition are, in PDF space:
+//   /SumatraGlossary [ << /Page 3 0 R /Term [..] /DefPage 5 0 R /Def [..] >> ]
+// What a term looks like is read back from its page, then found on others:
+//   word    the same letters in a row, any font and case, plural s / es too
+//   symbol  the same glyphs of the same fonts, placed the same way
+
+constexpr const char* kGlossaryKey = "SumatraGlossary";
+constexpr const char* kGlossaryPageKey = "Page";
+constexpr const char* kGlossaryTermKey = "Term";
+constexpr const char* kGlossaryDefPageKey = "DefPage";
+constexpr const char* kGlossaryDefKey = "Def";
+
+// in points: how far apart glyphs are before they stop being one word, one
+// baseline or one line, and how exactly a symbol's glyphs must be placed
+constexpr float kWordGap = 1.5f;
+constexpr float kBaselineShift = 1.f;
+constexpr float kLineShift = 4.f;
+constexpr float kSymbolTolerance = 0.8f;
+// a word has at least that many letters; shorter terms are symbols
+constexpr int kMinWordLetters = 3;
+// TeX fonts code their ligatures below this
+constexpr int kFirstPrintableGlyph = 32;
+
+// a token of a word stream: a lower case character, a glyph without one
+// (negative), or the boundary between words
+constexpr int kWordBoundary = 0;
+
+// a glyph as a page draws it
+struct PageGlyph {
+    // hash of the font's name, which holds for the whole document
+    u32 font = 0;
+    int gid = 0;
+    int ucs = 0;
+    PointF origin;
+    // where the next glyph would start
+    float endX = 0;
+    RectF box;
+};
+
+struct GlyphDevice {
+    fz_device super;
+    Vec<PageGlyph>* out;
+};
+
+static void GlyphDeviceAdd(fz_context* ctx, fz_device* dev, const fz_text* text, fz_matrix ctm) {
+    Vec<PageGlyph>& out = *((GlyphDevice*)dev)->out;
+    for (fz_text_span* span = text->head; span; span = span->next) {
+        u32 font = MurmurHash2(Str(fz_font_name(ctx, span->font)));
+        for (int i = 0; i < span->len; i++) {
+            fz_text_item item = span->items[i];
+            if (item.gid < 0) {
+                continue;
+            }
+            fz_matrix m = span->trm;
+            m.e = item.x;
+            m.f = item.y;
+            m = fz_concat(m, ctm);
+            fz_rect box = fz_bound_glyph(ctx, span->font, item.gid, m);
+            if (fz_is_empty_rect(box)) {
+                continue;
+            }
+            PageGlyph g;
+            g.font = font;
+            g.gid = item.gid;
+            g.ucs = item.ucs;
+            g.origin = PointF(m.e, m.f);
+            g.endX = fz_transform_point(fz_make_point(item.adv, 0), m).x;
+            g.box = RectF(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+            // text filled and then stroked counts once
+            int n = len(out);
+            if (n > 0 && out[n - 1].gid == g.gid && out[n - 1].origin == g.origin) {
+                continue;
+            }
+            VecAppend(out, g);
+        }
+    }
+}
+
+static void GlyphDeviceFillText(fz_context* ctx, fz_device* dev, const fz_text* text, fz_matrix ctm, fz_colorspace*,
+                                const float*, float, fz_color_params) {
+    GlyphDeviceAdd(ctx, dev, text, ctm);
+}
+
+static void GlyphDeviceStrokeText(fz_context* ctx, fz_device* dev, const fz_text* text, const fz_stroke_state*,
+                                  fz_matrix ctm, fz_colorspace*, const float*, float, fz_color_params) {
+    GlyphDeviceAdd(ctx, dev, text, ctm);
+}
+
+// the invisible text of a scan that went through OCR
+static void GlyphDeviceIgnoreText(fz_context* ctx, fz_device* dev, const fz_text* text, fz_matrix ctm) {
+    GlyphDeviceAdd(ctx, dev, text, ctm);
+}
+
+// the glyphs of a page in drawing order, in page coordinates
+static void ReadPageGlyphs(EngineMupdf* e, int pageNo, Vec<PageGlyph>& out) {
+    VecReset(out);
+    auto* ctx = e->Ctx();
+    FzPageInfo* pageInfo = e->GetFzPageInfo(pageNo, false);
+    if (!pageInfo) {
+        return;
+    }
+    fz_rect pagerect;
+    fz_display_list* list = nullptr;
+    {
+        // as in PageContentBox()
+        ScopedMutex scope(&e->renderLock);
+        ScopedRecursiveMutex docScope(&e->docLock);
+        pagerect = fz_bound_page(ctx, pageInfo->page);
+        list = GetOrBuildPageDisplayList(pageInfo, ctx);
+    }
+    if (!list) {
+        return;
+    }
+    fz_device* dev = nullptr;
+    fz_var(dev);
+    fz_try(ctx) {
+        auto* d = fz_new_derived_device(ctx, GlyphDevice);
+        d->super.fill_text = GlyphDeviceFillText;
+        d->super.stroke_text = GlyphDeviceStrokeText;
+        d->super.ignore_text = GlyphDeviceIgnoreText;
+        d->out = &out;
+        dev = &d->super;
+        fz_run_display_list(ctx, list, dev, fz_identity, pagerect, nullptr);
+        fz_close_device(ctx, dev);
+    }
+    fz_always(ctx) {
+        fz_drop_device(ctx, dev);
+        fz_drop_display_list(ctx, list);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+    }
+}
+
+static bool IsGlyphIn(const PageGlyph& g, RectF area) {
+    return area.Contains(PointF(g.box.x + g.box.dx / 2, g.box.y + g.box.dy / 2));
+}
+
+static void ReadAreaGlyphs(EngineMupdf* e, int pageNo, RectF area, Vec<PageGlyph>& out) {
+    Vec<PageGlyph> page;
+    ReadPageGlyphs(e, pageNo, page);
+    VecReset(out);
+    for (const PageGlyph& g : page) {
+        if (IsGlyphIn(g, area)) {
+            VecAppend(out, g);
+        }
+    }
+}
+
+// The character a glyph stands for in a word. TeX fonts without a usable Unicode
+// map still code letters as ASCII
+static int GlyphToken(const PageGlyph& g) {
+    int c = g.ucs;
+    if (c <= ' ' || c == 0xfffd) {
+        if (g.gid <= ' ' || g.gid > '~') {
+            return -g.gid - 1;
+        }
+        c = g.gid;
+    }
+    return c <= 0xffff ? (int)towlower((wint_t)c) : c;
+}
+
+static bool IsLetterToken(int t) {
+    return t > 0 && t <= 0xffff && iswalpha((wint_t)t);
+}
+
+static bool IsWordToken(int t) {
+    bool isLigature = t < 0 && -t - 1 < kFirstPrintableGlyph;
+    return isLigature || IsLetterToken(t);
+}
+
+// a page's text as tokens; glyphs[i] is the glyph of tokens[i], -1 at a boundary
+struct WordStream {
+    Vec<int> tokens;
+    Vec<int> glyphs;
+};
+
+static void AppendToken(WordStream& s, int token, int glyph) {
+    VecAppend(s.tokens, token);
+    VecAppend(s.glyphs, glyph);
+}
+
+// a word hyphenated at the end of a line is joined again
+static void BuildWordStream(const Vec<PageGlyph>& glyphs, WordStream& s) {
+    for (int i = 0; i < len(glyphs); i++) {
+        const PageGlyph& g = glyphs[i];
+        if (i > 0) {
+            const PageGlyph& prev = glyphs[i - 1];
+            float dy = fabsf(g.origin.y - prev.origin.y);
+            bool newLine = dy > kLineShift || g.origin.x < prev.origin.x - kLineShift;
+            if (newLine && GlyphToken(prev) == '-') {
+                VecPop(s.tokens);
+                VecPop(s.glyphs);
+            } else if (newLine || dy > kBaselineShift || g.origin.x - prev.endX > kWordGap) {
+                AppendToken(s, kWordBoundary, -1);
+            }
+        }
+        AppendToken(s, GlyphToken(g), i);
+    }
+}
+
+struct GlossaryEntry {
+    // position in the document's array
+    int index = 0;
+    int defPage = 0;
+    RectF def;
+    Vec<PageGlyph> term;
+    // the tokens of a word; empty for a symbol
+    Vec<int> word;
+};
+
+// The definitions as read from the document and the mentions on one page
+struct GlossaryCache {
+    Vec<GlossaryEntry*> entries;
+    int pageNo = 0;
+    Vec<GlossaryMention> mentions;
+};
+
+static void GlossaryReset(EngineMupdf* e) {
+    if (!e->glossary) {
+        return;
+    }
+    DeleteVecMembers(e->glossary->entries);
+    delete e->glossary;
+    e->glossary = nullptr;
+}
+
+// A term in one font that is mostly letters is a word: sets entry->word
+static void ClassifyTerm(GlossaryEntry* entry) {
+    int nLetters = 0;
+    for (const PageGlyph& g : entry->term) {
+        if (g.font != entry->term[0].font) {
+            return;
+        }
+        nLetters += IsLetterToken(GlyphToken(g)) ? 1 : 0;
+    }
+    if (nLetters < kMinWordLetters || nLetters * 3 < len(entry->term) * 2) {
+        return;
+    }
+    WordStream s;
+    BuildWordStream(entry->term, s);
+    // punctuation selected along with the word is not part of it
+    int first = 0;
+    int last = len(s.tokens);
+    while (first < last && !IsWordToken(s.tokens[first])) {
+        first++;
+    }
+    while (last > first && !IsWordToken(s.tokens[last - 1])) {
+        last--;
+    }
+    for (int i = first; i < last; i++) {
+        VecAppend(entry->word, s.tokens[i]);
+    }
+}
+
+// null if the document has no definitions. Must be called inside fz_try
+static pdf_obj* GlossaryArray(fz_context* ctx, pdf_document* doc) {
+    pdf_obj* root = pdf_dict_get(ctx, pdf_trailer(ctx, doc), PDF_NAME(Root));
+    return pdf_dict_gets(ctx, root, kGlossaryKey);
+}
+
+// Reads a page and an area of it, kept in PDF space, in page coordinates. Throws
+// if the page is gone. Must be called inside fz_try
+static void GetEntryArea(fz_context* ctx, pdf_document* doc, pdf_obj* entry, const char* pageKey, const char* areaKey,
+                         int* pageNo, RectF* area) {
+    pdf_obj* page = pdf_dict_gets(ctx, entry, pageKey);
+    *pageNo = pdf_lookup_page_number(ctx, doc, page) + 1;
+    fz_matrix ctm{};
+    pdf_page_obj_transform(ctx, page, nullptr, &ctm);
+    fz_rect r = fz_transform_rect(pdf_to_rect(ctx, pdf_dict_gets(ctx, entry, areaKey)), ctm);
+    *area = RectF(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+}
+
+// the reverse of GetEntryArea()
+static void PutEntryArea(fz_context* ctx, pdf_document* doc, pdf_obj* entry, const char* pageKey, const char* areaKey,
+                         int pageNo, RectF area) {
+    pdf_obj* page = pdf_lookup_page_obj(ctx, doc, pageNo - 1);
+    fz_matrix ctm{};
+    pdf_page_obj_transform(ctx, page, nullptr, &ctm);
+    fz_rect r = fz_make_rect(area.x, area.y, area.Right(), area.Bottom());
+    pdf_dict_puts(ctx, entry, pageKey, page);
+    pdf_dict_puts_drop(ctx, entry, areaKey, pdf_new_rect(ctx, doc, fz_transform_rect(r, fz_invert_matrix(ctm))));
+}
+
+static GlossaryCache* LoadGlossary(EngineMupdf* e) {
+    if (e->glossary) {
+        return e->glossary;
+    }
+    auto* cache = new GlossaryCache();
+    auto* ctx = e->Ctx();
+    Vec<int> termPages;
+    Vec<RectF> termAreas;
+    {
+        ScopedRecursiveMutex docScope(&e->docLock);
+        int n = 0;
+        fz_var(n);
+        fz_try(ctx) {
+            n = pdf_array_len(ctx, GlossaryArray(ctx, e->pdfdoc));
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+        }
+        for (int i = 0; i < n; i++) {
+            int termPage = 0;
+            int defPage = 0;
+            RectF term;
+            RectF def;
+            bool ok = false;
+            fz_var(ok);
+            fz_try(ctx) {
+                pdf_obj* obj = pdf_array_get(ctx, GlossaryArray(ctx, e->pdfdoc), i);
+                GetEntryArea(ctx, e->pdfdoc, obj, kGlossaryPageKey, kGlossaryTermKey, &termPage, &term);
+                GetEntryArea(ctx, e->pdfdoc, obj, kGlossaryDefPageKey, kGlossaryDefKey, &defPage, &def);
+                ok = true;
+            }
+            fz_catch(ctx) {
+                fz_report_error(ctx);
+            }
+            if (!ok) {
+                continue;
+            }
+            auto* entry = new GlossaryEntry();
+            entry->index = i;
+            entry->defPage = defPage;
+            entry->def = def;
+            VecAppend(cache->entries, entry);
+            VecAppend(termPages, termPage);
+            VecAppend(termAreas, term);
+        }
+    }
+    // reading pages takes locks that come before docLock
+    for (int i = 0; i < len(cache->entries); i++) {
+        GlossaryEntry* entry = cache->entries[i];
+        ReadAreaGlyphs(e, termPages[i], termAreas[i], entry->term);
+        if (len(entry->term) > 0) {
+            ClassifyTerm(entry);
+        }
+    }
+    e->glossary = cache;
+    return cache;
+}
+
+static void AddMention(GlossaryCache* cache, const GlossaryEntry* entry, RectF rect) {
+    GlossaryMention m;
+    m.rect = rect;
+    m.defPage = entry->defPage;
+    m.defRect = entry->def;
+    m.nGlyphs = len(entry->term);
+    m.entry = entry->index;
+    VecAppend(cache->mentions, m);
+}
+
+// where the word ends if it is at tokens[start], else -1
+static int MatchWord(const WordStream& s, const Vec<int>& word, int start) {
+    int n = len(s.tokens);
+    int end = start + len(word);
+    if (end > n || (start > 0 && IsWordToken(s.tokens[start - 1]))) {
+        return -1;
+    }
+    for (int i = 0; i < len(word); i++) {
+        if (s.tokens[start + i] != word[i]) {
+            return -1;
+        }
+    }
+    auto endsAt = [&](int i) { return i == n || (i < n && !IsWordToken(s.tokens[i])); };
+    if (endsAt(end)) {
+        return end;
+    }
+    // a plural: s or es
+    if (s.tokens[end] == 's' && endsAt(end + 1)) {
+        return end + 1;
+    }
+    bool isEs = s.tokens[end] == 'e' && end + 1 < n && s.tokens[end + 1] == 's';
+    return isEs && endsAt(end + 2) ? end + 2 : -1;
+}
+
+// one mention per line the word spans
+static void FindWord(GlossaryCache* cache, const GlossaryEntry* entry, const Vec<PageGlyph>& page,
+                     const WordStream& s) {
+    for (int start = 0; start < len(s.tokens); start++) {
+        int end = MatchWord(s, entry->word, start);
+        if (end < 0) {
+            continue;
+        }
+        RectF rect;
+        float baseline = 0;
+        for (int i = start; i < end; i++) {
+            if (s.glyphs[i] < 0) {
+                continue;
+            }
+            const PageGlyph& g = page[s.glyphs[i]];
+            if (!rect.IsEmpty() && fabsf(g.origin.y - baseline) > kLineShift) {
+                AddMention(cache, entry, rect);
+                rect = {};
+            }
+            rect = rect.IsEmpty() ? g.box : rect.Union(g.box);
+            baseline = g.origin.y;
+        }
+        if (!rect.IsEmpty()) {
+            AddMention(cache, entry, rect);
+        }
+    }
+}
+
+static const PageGlyph* FindGlyphAt(const Vec<PageGlyph>& page, const PageGlyph& like, PointF at) {
+    for (const PageGlyph& g : page) {
+        if (g.gid == like.gid && g.font == like.font && fabsf(g.origin.x - at.x) < kSymbolTolerance &&
+            fabsf(g.origin.y - at.y) < kSymbolTolerance) {
+            return &g;
+        }
+    }
+    return nullptr;
+}
+
+static void FindSymbol(GlossaryCache* cache, const GlossaryEntry* entry, const Vec<PageGlyph>& page) {
+    const PageGlyph& head = entry->term[0];
+    for (const PageGlyph& start : page) {
+        if (start.gid != head.gid || start.font != head.font) {
+            continue;
+        }
+        RectF rect = start.box;
+        bool found = true;
+        for (int i = 1; found && i < len(entry->term); i++) {
+            const PageGlyph& want = entry->term[i];
+            PointF at(start.origin.x + want.origin.x - head.origin.x, start.origin.y + want.origin.y - head.origin.y);
+            const PageGlyph* g = FindGlyphAt(page, want, at);
+            found = g != nullptr;
+            if (found) {
+                rect = rect.Union(g->box);
+            }
+        }
+        if (found) {
+            AddMention(cache, entry, rect);
+        }
+    }
+}
+
+// every mention on a page, those inside definitions too
+static const Vec<GlossaryMention>& PageMentions(EngineMupdf* e, GlossaryCache* cache, int pageNo) {
+    if (cache->pageNo == pageNo) {
+        return cache->mentions;
+    }
+    cache->pageNo = pageNo;
+    VecReset(cache->mentions);
+    if (len(cache->entries) == 0) {
+        return cache->mentions;
+    }
+    Vec<PageGlyph> page;
+    ReadPageGlyphs(e, pageNo, page);
+    WordStream words;
+    BuildWordStream(page, words);
+    for (GlossaryEntry* entry : cache->entries) {
+        if (len(entry->word) > 0) {
+            FindWord(cache, entry, page, words);
+        } else if (len(entry->term) > 0) {
+            FindSymbol(cache, entry, page);
+        }
+    }
+    return cache->mentions;
+}
+
+static EngineMupdf* AsGlossaryEngine(EngineBase* engine, int pageNo) {
+    EngineMupdf* e = AsEngineMupdf(engine);
+    return e && e->pdfdoc && pageNo >= 1 && pageNo <= e->pageCount ? e : nullptr;
+}
+
+// False for an area without text, e.g. on a scan
+bool EngineMupdfHasTextIn(EngineBase* engine, int pageNo, RectF area) {
+    EngineMupdf* e = AsGlossaryEngine(engine, pageNo);
+    if (!e) {
+        return false;
+    }
+    Vec<PageGlyph> glyphs;
+    ReadAreaGlyphs(e, pageNo, area, glyphs);
+    return len(glyphs) > 0;
+}
+
+// The mention under pt that shows a definition. Where mentions overlap, the
+// longest term wins
+bool EngineMupdfGlossaryAt(EngineBase* engine, int pageNo, PointF pt, GlossaryMention* out) {
+    EngineMupdf* e = AsGlossaryEngine(engine, pageNo);
+    if (!e) {
+        return false;
+    }
+    *out = {};
+    // called on mouse moves: don't stall the UI behind a render
+    if (!e->glossary) {
+        if (!e->docLock.TryLock()) {
+            return false;
+        }
+        e->docLock.Unlock();
+    }
+    for (const GlossaryMention& m : PageMentions(e, LoadGlossary(e), pageNo)) {
+        // a definition doesn't pop up over itself
+        bool inOwnDef = m.defPage == pageNo && m.defRect.Contains(pt);
+        if (m.rect.Contains(pt) && !inOwnDef && m.nGlyphs > out->nGlyphs) {
+            *out = m;
+        }
+    }
+    return out->entry >= 0;
+}
+
+static void GlossaryChanged(EngineMupdf* e) {
+    GlossaryReset(e);
+    e->modifiedAnnotations = true;
+    StartLoadingFileBytes(e);
+}
+
+// Defines the text in the area term of termPage by the area def of defPage
+bool EngineMupdfGlossaryAdd(EngineBase* engine, int termPage, RectF term, int defPage, RectF def) {
+    EngineMupdf* e = AsGlossaryEngine(engine, termPage);
+    if (!e || !AsGlossaryEngine(engine, defPage)) {
+        return false;
+    }
+    Vec<PageGlyph> glyphs;
+    ReadAreaGlyphs(e, termPage, term, glyphs);
+    if (len(glyphs) == 0) {
+        return false;
+    }
+    // only as big as the term, so reading it back finds the same glyphs
+    RectF tight = glyphs[0].box;
+    for (const PageGlyph& g : glyphs) {
+        tight = tight.Union(g.box);
+    }
+    auto* ctx = e->Ctx();
+    bool ok = false;
+    {
+        ScopedEngineOperation op(engine, "Add definition");
+        ScopedRecursiveMutex docScope(&e->docLock);
+        fz_var(ok);
+        fz_try(ctx) {
+            pdf_obj* arr = GlossaryArray(ctx, e->pdfdoc);
+            if (!arr) {
+                pdf_obj* root = pdf_dict_get(ctx, pdf_trailer(ctx, e->pdfdoc), PDF_NAME(Root));
+                pdf_dict_puts_drop(ctx, root, kGlossaryKey, pdf_new_array(ctx, e->pdfdoc, 4));
+                arr = GlossaryArray(ctx, e->pdfdoc);
+            }
+            pdf_obj* entry = pdf_new_dict(ctx, e->pdfdoc, 4);
+            pdf_array_push_drop(ctx, arr, entry);
+            PutEntryArea(ctx, e->pdfdoc, entry, kGlossaryPageKey, kGlossaryTermKey, termPage, tight);
+            PutEntryArea(ctx, e->pdfdoc, entry, kGlossaryDefPageKey, kGlossaryDefKey, defPage, def);
+            ok = true;
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+        }
+    }
+    if (ok) {
+        GlossaryChanged(e);
+    }
+    return ok;
+}
+
+// Removes the definitions of the terms mentioned in area. Returns how many
+int EngineMupdfGlossaryRemove(EngineBase* engine, int pageNo, RectF area) {
+    EngineMupdf* e = AsGlossaryEngine(engine, pageNo);
+    if (!e) {
+        return 0;
+    }
+    Vec<int> doomed;
+    for (const GlossaryMention& m : PageMentions(e, LoadGlossary(e), pageNo)) {
+        if (!m.rect.Intersect(area).IsEmpty() && !VecContains(doomed, m.entry)) {
+            VecAppend(doomed, m.entry);
+        }
+    }
+    if (len(doomed) == 0) {
+        return 0;
+    }
+    auto* ctx = e->Ctx();
+    int removed = 0;
+    {
+        ScopedEngineOperation op(engine, "Remove definition");
+        ScopedRecursiveMutex docScope(&e->docLock);
+        fz_var(removed);
+        fz_try(ctx) {
+            pdf_obj* arr = GlossaryArray(ctx, e->pdfdoc);
+            // from the end, so the indexes still to go stay valid
+            for (int i = pdf_array_len(ctx, arr) - 1; i >= 0; i--) {
+                if (VecContains(doomed, i)) {
+                    pdf_array_delete(ctx, arr, i);
+                    removed++;
+                }
+            }
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+        }
+    }
+    if (removed > 0) {
+        GlossaryChanged(e);
+    }
+    return removed;
 }
 
 // Where PDF (0, 0) is in page coordinates: it moves when a page grows on the

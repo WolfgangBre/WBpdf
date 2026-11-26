@@ -102,7 +102,9 @@ void RefHoverOnTimer(RefHoverState* s, EngineBase* engine, float pageZoom) {
     RectF continuation{};
     EntryPageWrap pageWrap;
     RectF noteRegion = s->pending.noteRef ? DetectNoteRegion(engine, destPage, mediabox, destY) : RectF{};
-    if (noteRegion.dx > 0.f && noteRegion.dy > 0.f) {
+    if (!s->pending.exactRegion.IsEmpty()) {
+        region = s->pending.exactRegion;
+    } else if (noteRegion.dx > 0.f && noteRegion.dy > 0.f) {
         region = noteRegion;
     } else if (useLinkZoom) {
         region = RectF{0.f, destY, mediabox.dx, mediabox.dy - destY};

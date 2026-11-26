@@ -6,6 +6,7 @@
 
 #include "base/Base.h"
 #include "base/Win.h"
+#include "base/GuessFileType.h"
 
 #include "gui/UIModels.h"
 
@@ -13,6 +14,7 @@
 #include "DocController.h"
 #include "DisplayMode.h"
 #include "EngineBase.h"
+#include "EngineAll.h"
 #include "DisplayModel.h"
 #include "RefHover.h"
 #include "RefHoverPopupCommon.h"
@@ -76,6 +78,40 @@ bool RefHoverShowNoteRef(RefHoverState*& s, HWND hwndCanvas, DocController* ctrl
     if (HwndIsCursorOverWindow(hwndCanvas)) {
         TrackMouseLeave(hwndCanvas);
     }
+    return true;
+}
+
+constexpr int kDefinitionHoverDelayMs = 300;
+
+// Schedules the popup of the definition of the term at canvas point (x, y).
+// False if there's none
+bool RefHoverScheduleDefinition(RefHoverState*& s, HWND hwndCanvas, DocController* ctrl, ILinkHandler* linkHandler,
+                                DisplayModel* dm, int x, int y) {
+    Point pt(x, y);
+    int srcPage = dm->GetPageNoByPoint(pt);
+    GlossaryMention m;
+    if (!dm->ValidPageNo(srcPage) ||
+        !EngineMupdfGlossaryAt(dm->GetEngine(), srcPage, dm->CvtFromScreen(pt, srcPage), &m)) {
+        // the cursor left a mention before its popup showed
+        if (s && !s->pending.exactRegion.IsEmpty()) {
+            RefHoverScheduleHide(s, hwndCanvas, kRefHoverHideMinMs);
+            s->pending.exactRegion = {};
+        }
+        return false;
+    }
+    if (!s) {
+        s = RefHoverCreate(hwndCanvas);
+    }
+    if (!s) {
+        return false;
+    }
+    s->ctrl = ctrl;
+    s->linkHandler = linkHandler;
+    Point screenPt = HwndClientToScreen(hwndCanvas, pt);
+    Rect pageScreenRect = PageScreenRectToScreen(hwndCanvas, dm, srcPage);
+    RefHoverSchedule(s, hwndCanvas, kDefinitionHoverDelayMs, screenPt, m.defPage, m.defRect.x, m.defRect.y, 0.f,
+                     srcPage, m.rect, pageScreenRect);
+    s->pending.exactRegion = m.defRect;
     return true;
 }
 

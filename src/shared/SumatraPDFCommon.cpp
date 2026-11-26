@@ -3532,6 +3532,94 @@ void SetNotesRulingInTab(WindowTab* tab, MarginRuling ruling) {
     FinishPageBoxChange(tab, ss, origin);
 }
 
+//--- definitions shown when a mention of their term is hovered
+
+// the part of the selection on its first page
+static bool SelectedArea(WindowTab* tab, int* pageNo, RectF* area) {
+    if (!tab->win->showSelection || !tab->selectionOnPage || len(*tab->selectionOnPage) == 0) {
+        return false;
+    }
+    SelectionOnPage& first = (*tab->selectionOnPage)[0];
+    *pageNo = first.pageNo;
+    *area = first.rect;
+    for (SelectionOnPage& sel : *tab->selectionOnPage) {
+        if (sel.pageNo == *pageNo) {
+            *area = area->Union(sel.rect);
+        }
+    }
+    return true;
+}
+
+static void FinishDefinitionChange(WindowTab* tab) {
+    NotifyAnnotationsChanged(tab);
+    ToolbarUpdateStateForWindow(tab->win, true);
+}
+
+// Takes two steps: the selection is the term the first time, its definition the
+// second. Without a selection the first step is dropped
+void AddDefinitionInTab(WindowTab* tab) {
+    DisplayModel* dm = NotesMarginTarget(tab);
+    if (!dm) {
+        return;
+    }
+    MainWindow* win = tab->win;
+    EngineBase* engine = dm->GetEngine();
+    int pageNo = 0;
+    RectF area;
+    if (!SelectedArea(tab, &pageNo, &area)) {
+        Str msg = tab->defTermPage > 0 ? Tr("Definition cancelled")
+                                       : Tr("Select a term (Ctrl+drag), then use Add Definition");
+        tab->defTermPage = 0;
+        ShowTemporaryNotification(win, msg, kNotif5SecsTimeOut);
+        return;
+    }
+    DeleteOldSelectionInfo(win, true);
+    ScheduleRepaint(win, 0);
+    if (tab->defTermPage == 0) {
+        if (!EngineMupdfHasTextIn(engine, pageNo, area)) {
+            ShowWarningNotification(win, Tr("No text in the selection"), kNotif5SecsTimeOut);
+            return;
+        }
+        tab->defTermPage = pageNo;
+        tab->defTermArea = area;
+        ShowTemporaryNotification(win, Tr("Now select its definition and use Add Definition again"),
+                                  kNotif5SecsTimeOut);
+        return;
+    }
+    bool ok = EngineMupdfGlossaryAdd(engine, tab->defTermPage, tab->defTermArea, pageNo, area);
+    tab->defTermPage = 0;
+    if (!ok) {
+        ShowWarningNotification(win, Tr("Failed to add the definition"), kNotif5SecsTimeOut);
+        return;
+    }
+    FinishDefinitionChange(tab);
+    ShowTemporaryNotification(win, Tr("Definition added. Hover a mention to see it"), kNotif5SecsTimeOut);
+}
+
+// of the terms mentioned in the selection
+void RemoveDefinitionInTab(WindowTab* tab) {
+    DisplayModel* dm = NotesMarginTarget(tab);
+    if (!dm) {
+        return;
+    }
+    MainWindow* win = tab->win;
+    int pageNo = 0;
+    RectF area;
+    if (!SelectedArea(tab, &pageNo, &area)) {
+        ShowTemporaryNotification(win, Tr("Select a mention of the term first"), kNotif5SecsTimeOut);
+        return;
+    }
+    DeleteOldSelectionInfo(win, true);
+    ScheduleRepaint(win, 0);
+    int n = EngineMupdfGlossaryRemove(dm->GetEngine(), pageNo, area);
+    if (n == 0) {
+        ShowTemporaryNotification(win, Tr("No definition mentioned in the selection"), kNotif5SecsTimeOut);
+        return;
+    }
+    FinishDefinitionChange(tab);
+    ShowTemporaryNotification(win, fmt(Tr("Definitions removed: %d").s, n), kNotif5SecsTimeOut);
+}
+
 // the values of the Scrollbars setting, in ScrollbarMode order
 SeqStrings gScrollbarModeNames = "windows\0smart\0overlay\0hidden\0";
 

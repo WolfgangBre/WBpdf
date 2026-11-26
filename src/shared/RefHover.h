@@ -88,6 +88,8 @@ struct RefHoverState {
         // the popup so it stays within the document area and doesn't drift
         // into the gray margins outside the page.
         Rect pageScreenRect;
+        // the exact area to show (a marked definition); empty to detect it
+        RectF exactRegion;
     } pending;
 
     // Async rendering: renders run on a background thread (a complex page
@@ -190,6 +192,8 @@ bool RefHoverScheduleLink(RefHoverState* s, HWND hwndCanvas, DisplayModel* dm, i
                           int delayMs);
 bool RefHoverShowNoteRef(RefHoverState*& s, HWND hwndCanvas, DocController* ctrl, ILinkHandler* linkHandler,
                          DisplayModel* dm, int x, int y, IPageElement* el);
+bool RefHoverScheduleDefinition(RefHoverState*& s, HWND hwndCanvas, DocController* ctrl, ILinkHandler* linkHandler,
+                                DisplayModel* dm, int x, int y);
 void RefHoverOnCanvasMouseMove(RefHoverState*& s, HWND hwndCanvas, DocController* ctrl, ILinkHandler* linkHandler,
                                DisplayModel* dm, int x, int y, IPageElement* el, int srcPageNo, int hoverDelayMs);
 void RefHoverOnCanvasMouseLeave(RefHoverState* s, HWND hwndCanvas, int hoverDelayMs);

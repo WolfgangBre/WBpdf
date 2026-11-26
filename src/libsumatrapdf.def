@@ -1188,6 +1188,9 @@ EXPORTS
 	pdf_to_rect
 	pdf_sync_open_pages
 	pdf_count_q_balance
+	pdf_array_delete
+	fz_bound_glyph
+	fz_font_name
 
 
 

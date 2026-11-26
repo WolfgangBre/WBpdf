@@ -356,6 +356,8 @@ static const i32 removeIfAnnotsNotSupported[] = {
     CmdNotesMarginBlank,
     CmdNotesMarginLines,
     CmdNotesMarginGrid,
+    CmdAddDefinition,
+    CmdRemoveDefinition,
     0,
 };
 
@@ -792,9 +794,10 @@ CommandVisibility GetCommandVisibility(int cmdId, const AppCommandCtx& ctx, Comm
     bool isNotesMarginCmd = cmdId == CmdAddNotesMargin || cmdId == CmdAddNotesMarginPage ||
                             cmdId == CmdRemoveNotesMargin || cmdId == CmdNotesMarginBlank ||
                             cmdId == CmdNotesMarginLines || cmdId == CmdNotesMarginGrid;
+    bool isDefinitionCmd = cmdId == CmdAddDefinition || cmdId == CmdRemoveDefinition;
 #if defined(SUMATRA_NG)
-    // ng: notes margins, the notes pen and the eraser are not ported
-    if (isNotesMarginCmd || cmdId == CmdNotePen || cmdId == CmdInkEraser) {
+    // ng: notes margins, the notes pen, the eraser and definitions are not ported
+    if (isNotesMarginCmd || isDefinitionCmd || cmdId == CmdNotePen || cmdId == CmdInkEraser) {
         return CommandVisibility::Hide;
     }
 #endif
@@ -803,7 +806,7 @@ CommandVisibility GetCommandVisibility(int cmdId, const AppCommandCtx& ctx, Comm
             cmdId == CmdPdfEncrypt || cmdId == CmdPdfDecrypt || cmdId == CmdPdfDeletePages ||
             cmdId == CmdTogglePageBoxes || cmdId == CmdToggleEditPDF || cmdId == CmdMergePDF ||
             cmdId == CmdRunPDFScript || cmdId == CmdSaveTrimmedPagesAs || cmdId == CmdPdfWatermark ||
-            cmdId == CmdPdfAddPageNumbers || isNotesMarginCmd) {
+            cmdId == CmdPdfAddPageNumbers || isNotesMarginCmd || isDefinitionCmd) {
             return CommandVisibility::Hide;
         }
         // XPS, EPUB, ... (anything MuPDF opened) extract to a new PDF (#6509)

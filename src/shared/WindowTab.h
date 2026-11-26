@@ -122,6 +122,9 @@ struct WindowTab {
     // list of rectangles of the last rectangular, text or image selection
     // (split by page, in user coordinates)
     Vec<SelectionOnPage>* selectionOnPage = nullptr;
+    // Add Definition's first step: the term's page (0: none) and area
+    int defTermPage = 0;
+    RectF defTermArea;
     TocTree* currToc = nullptr;   // not owned by us
     TabState* tabState = nullptr; // when lazy loading
     Annotation* selectedAnnotation = nullptr;

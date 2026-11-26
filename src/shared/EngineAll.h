@@ -137,6 +137,21 @@ enum class PageSide : u8 {
 bool EngineMupdfSetPageMargin(EngineBase*, int firstPage, int lastPage, PageSide, float fraction, bool* revealsOut);
 bool EngineMupdfRemovePageMargin(EngineBase*, int firstPage, int lastPage, int* hiddenAnnotsOut);
 PointF EngineMupdfPageOrigin(EngineBase*, int pageNo);
+// a mention of a term the reader defined: where it is on its page and the area
+// of the document that defines it
+struct GlossaryMention {
+    RectF rect;
+    int defPage = 0;
+    RectF defRect;
+    // glyphs of the term: the longer of two overlapping mentions wins
+    int nGlyphs = 0;
+    // which of the document's definitions
+    int entry = -1;
+};
+bool EngineMupdfHasTextIn(EngineBase*, int pageNo, RectF area);
+bool EngineMupdfGlossaryAt(EngineBase*, int pageNo, PointF, GlossaryMention* out);
+bool EngineMupdfGlossaryAdd(EngineBase*, int termPage, RectF term, int defPage, RectF def);
+int EngineMupdfGlossaryRemove(EngineBase*, int pageNo, RectF area);
 // what is drawn on a notes margin, like the paper of a notebook. Saved in the PDF
 enum class MarginRuling : u8 {
     Blank,

@@ -11386,6 +11386,14 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             RemoveNotesMarginInTab(tab);
             break;
 
+        case CmdAddDefinition:
+            AddDefinitionInTab(tab);
+            break;
+
+        case CmdRemoveDefinition:
+            RemoveDefinitionInTab(tab);
+            break;
+
         case CmdNotesMarginBlank:
             SetNotesRulingInTab(tab, MarginRuling::Blank);
             break;

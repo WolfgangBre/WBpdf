@@ -57,6 +57,7 @@ TempStr SetFormChoiceResultTemp(int pageNo, int idx, Str value, int* exitCodeOut
 void DiscardUnsavedChangesInAllTabs();
 TempStr ResolveUnsavedChangesResultTemp(Str action, Str path, int* exitCodeOut = nullptr);
 TempStr RefHoverResultTemp(Str action, int x, int y, int* exitCodeOut = nullptr);
+TempStr GlossaryResultTemp(Str action, int pageNo, RectF area, int* exitCodeOut);
 TempStr TemporaryFileResultTemp(Str action, int* exitCodeOut = nullptr);
 TempStr PageInfoResultTemp(int* exitCodeOut = nullptr);
 TempStr SidebarThumbnailsResultTemp(int* exitCodeOut = nullptr);

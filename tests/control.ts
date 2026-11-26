@@ -209,6 +209,8 @@ export enum ControlCommand {
   TestTabGroups = 178,
   // "pending=<0|1> sel=<n>", then the AI chat session combo's items, a line each
   TestAIChatSessions = 179,
+  // [action, pageNo, x, y, dx, dy]: definitions shown on hover
+  TestGlossary = 180,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];

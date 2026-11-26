@@ -1204,6 +1204,14 @@ MenuDef menuDefDocumentOperations[] = {
         TrN("Notes Margin: Grid"),
         CmdNotesMarginGrid,
     },
+    {
+        TrN("Add Definition"),
+        CmdAddDefinition,
+    },
+    {
+        TrN("Remove Definition"),
+        CmdRemoveDefinition,
+    },
 #endif
     {
         TrN("Insert Image..."),
